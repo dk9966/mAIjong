@@ -1,8 +1,14 @@
 "use client";
 
-import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Application, Container, Graphics, Sprite, Texture, type FederatedPointerEvent } from "pixi.js";
 import { useEffect, useRef } from "react";
 import type { GameView, MeldView, PlayerView } from "@/lib/protocol";
+import {
+  DISCARD_OVERLAP,
+  DRAG_THRESHOLD_PX,
+  discardTargetRect,
+  tileOverlapFraction,
+} from "@/lib/discardDrag";
 import { sfx } from "@/lib/sfx";
 import { type TableLayout, relSeat, tableLayout } from "@/lib/tableLayout";
 import { TILE_H, TILE_W, ensureTileFont, tileBack, tileCanvas } from "@/lib/tilePainter";
@@ -100,6 +106,268 @@ interface Memory {
 }
 const memories = new WeakMap<Application, Memory>();
 
+const TABLE_LAYER = "mai-table";
+const DRAG_LAYER = "mai-drag";
+
+function stageLayers(app: Application): { table: Container; drag: Container } {
+  let table = app.stage.children.find((c) => c.label === TABLE_LAYER) as Container | undefined;
+  let drag = app.stage.children.find((c) => c.label === DRAG_LAYER) as Container | undefined;
+  if (!table) {
+    table = new Container();
+    table.label = TABLE_LAYER;
+    app.stage.addChild(table);
+  }
+  if (!drag) {
+    drag = new Container();
+    drag.label = DRAG_LAYER;
+    app.stage.addChild(drag);
+  }
+  drag.zIndex = 1;
+  table.zIndex = 0;
+  app.stage.sortableChildren = true;
+  return { table, drag };
+}
+
+interface DragState {
+  tile: number;
+  slot: number | "drawn";
+  sprite: Sprite;
+  shadow: Graphics;
+  zone: Graphics;
+  originX: number;
+  originY: number;
+  tileW: number;
+  tileH: number;
+  liftY: number;
+  pointerId: number;
+  dragging: boolean;
+  snapping: boolean;
+  startX: number;
+  startY: number;
+  layout: TableLayout;
+  onTile: (tile: number) => void;
+}
+
+const dragSessions = new WeakMap<Application, DragState | null>();
+const redrawHooks = new WeakMap<Application, () => void>();
+
+function clearDragVisual(dragLayer: Container) {
+  dragLayer.removeChildren().forEach((ch) => ch.destroy());
+}
+
+function endDragSession(app: Application) {
+  const sess = dragSessions.get(app);
+  if (sess?.sprite && !sess.sprite.destroyed) {
+    sess.sprite.removeAllListeners();
+  }
+  dragSessions.set(app, null);
+  clearDragVisual(stageLayers(app).drag);
+  redrawHooks.get(app)?.();
+}
+
+function commitDiscard(tile: number): boolean {
+  const cur = useGame.getState();
+  const plain = cur.legal.find((a) => a.action_type === "DISCARD" && a.tile === tile);
+  if (plain) {
+    cur.act(plain);
+    return true;
+  }
+  return false;
+}
+
+function discardOverlap(sprite: Sprite, g: TableLayout): number {
+  const target = discardTargetRect(g);
+  return tileOverlapFraction(
+    { x: sprite.x, y: sprite.y, w: sprite.width, h: sprite.height },
+    target,
+  );
+}
+
+function drawDragZone(gfx: Graphics, g: TableLayout, active: boolean) {
+  const t = discardTargetRect(g);
+  gfx.clear();
+  if (!active) return;
+  gfx.roundRect(t.x, t.y, t.w, t.h, 14)
+    .fill({ color: 0x38d0ff, alpha: 0.12 })
+    .stroke({ width: 2.5, color: 0x38d0ff, alpha: 0.55 });
+}
+
+function snapTileHome(app: Application, sess: DragState, mem: Memory, onDone: () => void) {
+  if (reducedMotion()) {
+    onDone();
+    return;
+  }
+  sess.snapping = true;
+  const s = sess.sprite;
+  const sh = sess.shadow;
+  const fromX = s.x;
+  const fromY = s.y;
+  const toX = sess.originX;
+  const toY = sess.originY;
+  const w = sess.tileW;
+  const h = sess.tileH;
+  const gen = mem.generation;
+  let t = 0;
+  const step = (ticker: { deltaMS: number }) => {
+    if (mem.generation !== gen || s.destroyed) {
+      app.ticker.remove(step);
+      onDone();
+      return;
+    }
+    t = Math.min(1, t + ticker.deltaMS / 180);
+    const e = 1 - (1 - t) ** 3;
+    s.x = fromX + (toX - fromX) * e;
+    s.y = fromY + (toY - fromY) * e;
+    s.width = w;
+    s.height = h;
+    s.alpha = 1;
+    s.tint = 0xffffff;
+    if (sh && !sh.destroyed) {
+      sh.x = s.x + 4;
+      sh.y = s.y + 10;
+      sh.alpha = 0.35 * (1 - e);
+    }
+    if (t >= 1) {
+      app.ticker.remove(step);
+      onDone();
+    }
+  };
+  app.ticker.add(step);
+}
+
+function attachTilePointer(
+  app: Application,
+  mem: Memory,
+  dragLayer: Container,
+  s: Sprite,
+  t: number,
+  slot: number | "drawn",
+  restY: number,
+  g: TableLayout,
+  playable: boolean,
+  onTile: (tile: number) => void,
+) {
+  let startX = 0;
+  let startY = 0;
+  let tracking = false;
+
+  const finish = (globalX: number, globalY: number) => {
+    app.stage.off("globalpointermove", onMove);
+    app.stage.off("pointerup", onUp);
+    app.stage.off("pointerupoutside", onUp);
+    app.stage.off("pointercancel", onUp);
+    const sess = dragSessions.get(app);
+    if (!sess || sess.tile !== t) {
+      tracking = false;
+      return;
+    }
+    if (!sess.dragging) {
+      app.stage.eventMode = "passive";
+      dragSessions.set(app, null);
+      tracking = false;
+      const dx = globalX - startX;
+      const dy = globalY - startY;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
+        const isSel = useGame.getState().selected === t;
+        if (!isSel) sfx.select();
+        onTile(t);
+      }
+      return;
+    }
+    const over = discardOverlap(sess.sprite, sess.layout);
+    const stillPlayable = useGame.getState().legal.some(
+      (a) => a.action_type === "DISCARD" && a.tile === t,
+    );
+    app.stage.eventMode = "passive";
+    if (over > DISCARD_OVERLAP && stillPlayable && commitDiscard(t)) {
+      endDragSession(app);
+      tracking = false;
+      return;
+    }
+    snapTileHome(app, sess, mem, () => endDragSession(app));
+    tracking = false;
+  };
+
+  const sessPointer = (e: FederatedPointerEvent) =>
+    tracking && dragSessions.get(app)?.pointerId === e.pointerId;
+
+  const onMove = (e: FederatedPointerEvent) => {
+    if (!tracking) return;
+    const sess = dragSessions.get(app);
+    if (!sess || sess.pointerId !== e.pointerId) return;
+    if (!sess.dragging) {
+      const dx = e.globalX - startX;
+      const dy = e.globalY - startY;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      sess.dragging = true;
+      const ghost = new Sprite(s.texture);
+      ghost.anchor.set(0, 0);
+      ghost.width = sess.tileW * 1.06;
+      ghost.height = sess.tileH * 1.06;
+      ghost.eventMode = "none";
+      sess.sprite = ghost;
+      dragLayer.addChild(sess.shadow);
+      dragLayer.addChild(sess.zone);
+      dragLayer.addChild(ghost);
+      ghost.x = sess.originX;
+      ghost.y = sess.originY - sess.liftY;
+      sess.shadow.clear().roundRect(0, 0, sess.tileW, sess.tileH, 8)
+        .fill({ color: COLORS.shadow, alpha: 0.45 });
+      sess.shadow.x = ghost.x + 5;
+      sess.shadow.y = ghost.y + 12;
+    }
+    const ghost = sess.sprite;
+    ghost.x = e.globalX - ghost.width / 2;
+    ghost.y = e.globalY - ghost.height / 2 - sess.liftY * 0.35;
+    sess.shadow.x = ghost.x + 5;
+    sess.shadow.y = ghost.y + 12;
+    const over = discardOverlap(ghost, sess.layout);
+    const ready = over > DISCARD_OVERLAP;
+    drawDragZone(sess.zone, sess.layout, ready);
+    ghost.tint = ready ? 0xd8fff8 : 0xffffff;
+  };
+
+  const onUp = (e: FederatedPointerEvent) => {
+    if (sessPointer(e)) finish(e.globalX, e.globalY);
+  };
+
+  s.on("pointerdown", (e: FederatedPointerEvent) => {
+    if (!playable || tracking) return;
+    const existing = dragSessions.get(app);
+    if (existing?.dragging || existing?.snapping) return;
+    e.stopPropagation();
+    tracking = true;
+    startX = e.globalX;
+    startY = e.globalY;
+    const zone = new Graphics();
+    const shadow = new Graphics();
+    dragSessions.set(app, {
+      tile: t,
+      slot,
+      sprite: s,
+      shadow,
+      zone,
+      originX: s.x,
+      originY: restY,
+      tileW: s.width,
+      tileH: s.height,
+      liftY: Math.max(14, s.height * 0.18),
+      pointerId: e.pointerId,
+      dragging: false,
+      snapping: false,
+      startX,
+      startY,
+      layout: g,
+      onTile,
+    });
+    app.stage.eventMode = "static";
+    app.stage.on("globalpointermove", onMove);
+    app.stage.on("pointerup", onUp);
+    app.stage.on("pointerupoutside", onUp);
+    app.stage.on("pointercancel", onUp);
+  });
+}
+
 /** Tween a sprite from an offset to its resting place; stops if the scene is redrawn. */
 function tweenIn(app: Application, mem: Memory, s: Sprite, from: { dx: number; dy: number; scale?: number },
   ms: number) {
@@ -180,10 +448,15 @@ interface Scene {
 }
 
 function render(app: Application, tex: Textures, sc: Scene) {
-  const stage = app.stage;
+  const { table: stage, drag: dragLayer } = stageLayers(app);
+  const activeDrag = dragSessions.get(app);
+  const hideSlot = activeDrag?.dragging || activeDrag?.snapping ? activeDrag.slot : null;
   pool = poolFor(app);
   pool.releaseAll(); // pooled tile sprites survive; containers and graphics are rebuilt
   stage.removeChildren().forEach((ch) => ch.destroy({ children: true }));
+  if (!activeDrag?.dragging && !activeDrag?.snapping) {
+    clearDragVisual(dragLayer);
+  }
   let mem = memories.get(app);
   if (!mem || mem.gameId !== sc.view.game_id) {
     mem = { gameId: sc.view.game_id, rivers: sc.view.players.map((p) => p.discards.length),
@@ -206,7 +479,7 @@ function render(app: Application, tex: Textures, sc: Scene) {
     if (rel !== 0) drawOpponent(area, tex, p, g, sc.selected);
   }
   mem.rivers = sc.view.players.map((p) => p.discards.length);
-  drawMyHand(app, mem, stage, tex, sc.view.players[me], sc, g);
+  drawMyHand(app, mem, stage, dragLayer, tex, sc.view.players[me], sc, g, hideSlot);
 }
 
 function drawRiver(app: Application, mem: Memory, area: Container, tex: Textures, p: PlayerView,
@@ -264,8 +537,8 @@ function drawOpponent(area: Container, tex: Textures, p: PlayerView, g: TableLay
   });
 }
 
-function drawMyHand(app: Application, mem: Memory, stage: Container, tex: Textures, p: PlayerView,
-  sc: Scene, g: TableLayout) {
+function drawMyHand(app: Application, mem: Memory, stage: Container, dragLayer: Container,
+  tex: Textures, p: PlayerView, sc: Scene, g: TableLayout, hideSlot: number | "drawn" | null) {
   const hand = p.hand ?? [];
   const meldCount = p.melds.reduce((n, m) => n + m.tiles.length, 0);
   const lastDraw = sc.view.last_draw;
@@ -293,6 +566,10 @@ function drawMyHand(app: Application, mem: Memory, stage: Container, tex: Textur
   const selectedIdx = sc.selected === null ? -1 : tiles.indexOf(sc.selected);
 
   const place = (t: number, i: number | "drawn") => {
+    if (i === hideSlot) {
+      x += w;
+      return;
+    }
     const s = tileSprite(tex, t, w);
     const isSel = i === "drawn" ? sc.selected === t && selectedIdx === -1 : i === selectedIdx;
     s.x = x;
@@ -309,15 +586,16 @@ function drawMyHand(app: Application, mem: Memory, stage: Container, tex: Textur
       s.cursor = "pointer";
       const restY = s.y;
       s.on("pointerover", () => {
+        const d = dragSessions.get(app);
+        if (d?.dragging || d?.snapping) return;
         if (!isSel) s.y = restY - 6;
       });
       s.on("pointerout", () => {
-        s.y = restY;
+        const d = dragSessions.get(app);
+        if (d?.dragging) return;
+        s.y = isSel ? restY - h * 0.28 : restY;
       });
-      s.on("pointertap", () => {
-        if (!isSel) sfx.select();
-        sc.onTile(t);
-      });
+      attachTilePointer(app, mem, dragLayer, s, t, i, isSel ? y - h * 0.28 : restY, g, playable, sc.onTile);
     }
     if (i === "drawn" && justDrew) tweenIn(app, mem, s, { dx: w * 1.2, dy: -h * 0.3 }, 200);
     x += w;
@@ -383,12 +661,15 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
       host.current!.appendChild(app.canvas);
       texRef.current = buildTextures(font);
       appRef.current = app;
+      redrawHooks.set(app, () => redraw());
       app.renderer.on("resize", () => redraw());
       redraw();
     })();
     return () => {
       disposed = true;
       if (appRef.current) {
+        redrawHooks.delete(appRef.current);
+        dragSessions.delete(appRef.current);
         poolFor(appRef.current).destroy();
         appRef.current.destroy(true, { children: true });
         appRef.current = null;
