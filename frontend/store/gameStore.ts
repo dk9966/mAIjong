@@ -90,6 +90,8 @@ interface GameState {
   away: Record<number, number>;
   /** the last hand the server has finished saving, so its replay link opens */
   savedGameId: string | null;
+  /** false after “看牌桌”; hand result data stays until the next deal */
+  resultOverlayOpen: boolean;
   error: string | null;
   sender: ((msg: object) => void) | null;
   setStatus: (s: Status) => void;
@@ -101,6 +103,7 @@ interface GameState {
   requestHint: () => void;
   closeHint: () => void;
   dismissResult: () => void;
+  showResultOverlay: () => void;
   pauseNextHand: () => void;
   resumeNextHand: () => void;
   startNextHandNow: () => void;
@@ -169,6 +172,7 @@ const initial = {
   away: {},
   scenarioResult: null,
   savedGameId: null,
+  resultOverlayOpen: true,
   error: null,
   sender: null,
 };
@@ -179,7 +183,8 @@ export const useGame = create<GameState>((set, get) => ({
   setSender: (sender) => set({ sender }),
   reset: () => set({ ...initial }),
   select: (selected) => set({ selected }),
-  dismissResult: () => set({ win: null, drawn: false, drawInfo: null }),
+  dismissResult: () => set({ resultOverlayOpen: false }),
+  showResultOverlay: () => set({ resultOverlayOpen: true }),
   pauseNextHand: () => {
     const st = get();
     if (st.nextHandAt !== null && !st.nextHandPaused) {
@@ -232,7 +237,7 @@ export const useGame = create<GameState>((set, get) => ({
         useAccount.getState().resetHandRewards();
         set({
           win: null, drawn: false, drawInfo: null, nextHandAt: null, nextHandPaused: false,
-          nextHandRemaining: null, nextHandSpanSec: null,
+          nextHandRemaining: null, nextHandSpanSec: null, resultOverlayOpen: true,
           log: [], gameEnd: null,
           room: room ? { ...room, status: "IN_GAME" } : room,
         });
@@ -264,10 +269,11 @@ export const useGame = create<GameState>((set, get) => ({
         break;
       }
       case "WIN_DECLARED":
-        set({ win: p as unknown as WinPayload, legal: [], deadline: null, waits: {} });
+        set({ win: p as unknown as WinPayload, legal: [], deadline: null, waits: {},
+          resultOverlayOpen: true });
         break;
       case "ROUND_DRAW":
-        set({ drawn: true, legal: [], deadline: null,
+        set({ drawn: true, legal: [], deadline: null, resultOverlayOpen: true,
           drawInfo: Array.isArray(p.tenpai)
             ? { tenpai: p.tenpai as boolean[], declared: (p.declared as boolean[] | undefined) ?? [] } : null });
         break;
@@ -289,7 +295,7 @@ export const useGame = create<GameState>((set, get) => ({
         break;
       }
       case "GAME_END":
-        set({ gameEnd: p as unknown as GameEnd });
+        set({ gameEnd: p as unknown as GameEnd, resultOverlayOpen: true });
         break;
       case "CHAT":
         set({ chat: [...get().chat.slice(-100), { seat: p.seat as number, message: p.message as string, at: Date.now() }] });

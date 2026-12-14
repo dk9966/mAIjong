@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { ResultDock } from "@/components/HUD/ResultDock";
 import { ResultOverlay } from "@/components/HUD/ResultOverlay";
 import type { WinPayload } from "@/lib/protocol";
 import { useAccount } from "@/store/accountStore";
@@ -23,7 +24,18 @@ export default function ResultPreview() {
   useEffect(() => {
     const draw = new URLSearchParams(window.location.search).has("draw");
     useGame.setState({
-      seat: 0, gameEnd: null, nextHandAt: Date.now() + 8000,
+      seat: 0, gameEnd: null, nextHandAt: Date.now() + 8000, nextHandSpanSec: 30,
+      resultOverlayOpen: false,
+      room: {
+        room_id: "dev", code: "DEV000", type: "PRIVATE", status: "ROUND_END", host_id: null,
+        seats: [{ seat: 0, name: "我", is_bot: false, bot_level: null, connected: true, taken_over: false, user_id: null },
+          { seat: 1, name: "bot", is_bot: true, bot_level: 1, connected: true, taken_over: false, user_id: null },
+          { seat: 2, name: "bot", is_bot: true, bot_level: 2, connected: true, taken_over: false, user_id: null },
+          { seat: 3, name: "bot", is_bot: true, bot_level: 3, connected: true, taken_over: false, user_id: null }],
+        scenario: null, fill_in: null,
+        config: { time_limit: null, rounds: 1, base_points: 100, tai_points: 50, tai_cap: null, bot_levels: [null, 1, 2, 3], bot_delay: 0.6 },
+        match: null,
+      },
       ...(draw
         ? { win: null, drawn: true, drawInfo: { tenpai: [true, false, true, false], declared: [true, false, false, false] } }
         : { win: WIN, drawn: false, drawInfo: null }),
@@ -32,7 +44,10 @@ export default function ResultPreview() {
     useAccount.setState({ lastXp: 58, xpBefore: profile ? { level: profile.level, xp: 20, xp_next: profile.xp_next } : null });
   }, []);
   return (
-    <main className="relative h-dvh">
+    <main className="relative flex h-dvh flex-col justify-end bg-felt p-6">
+      <div className="mb-24 flex justify-center">
+        <ResultDock />
+      </div>
       <ResultOverlay names={NAMES} />
     </main>
   );
