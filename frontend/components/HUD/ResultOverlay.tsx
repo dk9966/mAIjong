@@ -16,6 +16,7 @@ import { Medal } from "@/components/Game/Medal";
 import { Check } from "lucide-react";
 import { PostGameReview } from "@/components/HUD/PostGameReview";
 import { ScenarioWrapUp } from "@/components/HUD/ScenarioPanel";
+import { useNextHandCountdown, useSoloHumanPacing } from "@/components/HUD/useNextHandCountdown";
 
 /** Confetti-like burst in the colours of the equipped win effect. */
 function Burst({ effect, big }: { effect: string; big: boolean }) {
@@ -197,27 +198,8 @@ function Rewards() {
 /** Shrinking bar until the next hand deals (tick-based so pause freezes in place). */
 function NextHandBar() {
   const t = useT();
-  const at = useGame((s) => s.nextHandAt);
-  const paused = useGame((s) => s.nextHandPaused);
-  const frozen = useGame((s) => s.nextHandRemaining);
-  const spanSec = useGame((s) => s.nextHandSpanSec);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (paused || at === null) return;
-    const id = setInterval(() => tick((n) => n + 1), 250);
-    return () => clearInterval(id);
-  }, [paused, at]);
-
-  const remainingSec = paused
-    ? Math.max(0, frozen ?? 0)
-    : at !== null
-      ? Math.max(0, (at - Date.now()) / 1000)
-      : null;
-  if (remainingSec === null) return <span>{t("下一手即將開始。")}</span>;
-
-  const displayN = Math.max(0, Math.ceil(remainingSec));
-  const total = Math.max(spanSec ?? displayN, displayN, 1);
-  const pct = Math.min(100, (remainingSec / total) * 100);
+  const { displayN, pct, paused, active } = useNextHandCountdown();
+  if (!active || displayN === null) return <span>{t("下一手即將開始。")}</span>;
   return (
     <span className="flex min-w-40 flex-1 flex-col gap-1">
       <span>
@@ -235,15 +217,11 @@ function NextHandBar() {
 
 function NextHandControls() {
   const t = useT();
-  const room = useGame((s) => s.room);
   const paused = useGame((s) => s.nextHandPaused);
   const pause = useGame((s) => s.pauseNextHand);
   const resume = useGame((s) => s.resumeNextHand);
   const now = useGame((s) => s.startNextHandNow);
-  const seats = room?.seats ?? [];
-  const humans = seats.filter((s) => s && !s.is_bot).length;
-  const bots = seats.filter((s) => s && s.is_bot).length;
-  if (humans !== 1 || bots !== 3) return null;
+  if (!useSoloHumanPacing()) return null;
   return (
     <span className="flex flex-wrap items-center gap-2">
       {paused ? (
@@ -266,6 +244,7 @@ export function ResultOverlay({ names }: { names: string[] }) {
   const gameEnd = useGame((s) => s.gameEnd);
   const scenario = useGame((s) => s.room?.scenario ?? null);
   const dismiss = useGame((s) => s.dismissResult);
+  const overlayOpen = useGame((s) => s.resultOverlayOpen);
   const gameId = useGame((s) => s.view?.game_id);
   const replayReady = useGame((s) => s.savedGameId !== null && s.savedGameId === s.view?.game_id);
   const mySeat = useGame((s) => s.seat);
@@ -303,6 +282,7 @@ export function ResultOverlay({ names }: { names: string[] }) {
   }, [stage, shownTai, items.length, win]);
 
   if (!win && !drawn && !gameEnd) return null;
+  if (!overlayOpen) return null;
   const big = total >= 5;
   const huge = total >= 10;
   const runningTai = items.slice(0, shownTai).reduce((n, it) => n + it.tai, 0)
