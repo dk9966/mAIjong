@@ -76,6 +76,10 @@ interface GameState {
   drawInfo: { tenpai: boolean[]; declared: boolean[] } | null;
   /** epoch ms when the next hand starts (NEXT_HAND_IN), for the result countdown */
   nextHandAt: number | null;
+  /** server paused the between-hand countdown (solo vs bots only) */
+  nextHandPaused: boolean;
+  /** frozen seconds left while paused */
+  nextHandRemaining: number | null;
   gameEnd: GameEnd | null;
   hint: Hint | null;
   coach: CoachNoteData | null;
@@ -96,6 +100,9 @@ interface GameState {
   requestHint: () => void;
   closeHint: () => void;
   dismissResult: () => void;
+  pauseNextHand: () => void;
+  resumeNextHand: () => void;
+  startNextHandNow: () => void;
   reset: () => void;
 }
 
@@ -152,6 +159,8 @@ const initial = {
   drawn: false,
   drawInfo: null,
   nextHandAt: null,
+  nextHandPaused: false,
+  nextHandRemaining: null,
   gameEnd: null,
   hint: null,
   coach: null,
@@ -169,6 +178,9 @@ export const useGame = create<GameState>((set, get) => ({
   reset: () => set({ ...initial }),
   select: (selected) => set({ selected }),
   dismissResult: () => set({ win: null, drawn: false, drawInfo: null }),
+  pauseNextHand: () => get().sender?.({ type: "PAUSE_NEXT_HAND" }),
+  resumeNextHand: () => get().sender?.({ type: "RESUME_NEXT_HAND" }),
+  startNextHandNow: () => get().sender?.({ type: "START_NEXT_HAND_NOW" }),
   act: (a) => {
     get().sender?.({ type: "ACTION", payload: a });
     set({ legal: [], deadline: null, waits: {}, selected: null, hint: null });
@@ -217,7 +229,8 @@ export const useGame = create<GameState>((set, get) => ({
         const room = get().room;
         useAccount.getState().resetHandRewards();
         set({
-          win: null, drawn: false, drawInfo: null, nextHandAt: null, log: [], gameEnd: null,
+          win: null, drawn: false, drawInfo: null, nextHandAt: null, nextHandPaused: false,
+          log: [], gameEnd: null,
           room: room ? { ...room, status: "IN_GAME" } : room,
         });
         break;
@@ -255,9 +268,16 @@ export const useGame = create<GameState>((set, get) => ({
           drawInfo: Array.isArray(p.tenpai)
             ? { tenpai: p.tenpai as boolean[], declared: (p.declared as boolean[] | undefined) ?? [] } : null });
         break;
-      case "NEXT_HAND_IN":
-        set({ nextHandAt: Date.now() + Number(p.seconds ?? 0) * 1000 });
+      case "NEXT_HAND_IN": {
+        const paused = Boolean(p.paused);
+        const seconds = Number(p.seconds ?? 0);
+        set({
+          nextHandPaused: paused,
+          nextHandAt: paused ? null : Date.now() + seconds * 1000,
+          nextHandRemaining: paused ? seconds : null,
+        });
         break;
+      }
       case "GAME_END":
         set({ gameEnd: p as unknown as GameEnd });
         break;

@@ -144,13 +144,9 @@ export default function RoomPage() {
           </span>
         )}
         {STATUS_TEXT[status] && <span className="text-zhong">{t(STATUS_TEXT[status])}</span>}
-<<<<<<< HEAD
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <BotSpeedControl />
-=======
-        <div className="ml-auto flex items-center gap-3">
           <GameSettings />
->>>>>>> origin/cursor/tenpai-indicator-9a0e
           <SoundToggle />
           <LocaleToggle />
         </div>
