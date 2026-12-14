@@ -193,46 +193,40 @@ function Rewards() {
   );
 }
 
-/** Shrinking bar until the next hand deals. */
+/** Shrinking bar until the next hand deals (tick-based so pause freezes in place). */
 function NextHandBar() {
   const t = useT();
   const at = useGame((s) => s.nextHandAt);
   const paused = useGame((s) => s.nextHandPaused);
   const frozen = useGame((s) => s.nextHandRemaining);
-  const [now, setNow] = useState(() => Date.now());
-  const [go, setGo] = useState(false);
-  const [total, setTotal] = useState(0);
-  const spanSec = useRef(30);
+  const spanSec = useGame((s) => s.nextHandSpanSec);
+  const [, tick] = useState(0);
   useEffect(() => {
-    if (at === null || paused) return;
-    const leftMs = Math.max(1, at - Date.now());
-    spanSec.current = Math.max(spanSec.current, leftMs / 1000);
-    setTotal(leftMs);
-    setGo(false);
-    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setGo(true)));
-    const id = setInterval(() => setNow(Date.now()), 250);
-    return () => { cancelAnimationFrame(raf); clearInterval(id); };
-  }, [at, paused]);
-  if (paused && frozen !== null) {
-    const left = Math.max(0, Math.ceil(frozen));
-    const pct = Math.min(100, Math.max(0, (left / Math.max(spanSec.current, 1)) * 100));
-    return (
-      <span className="flex min-w-40 flex-1 flex-col gap-1">
-        <span>{t("下一手已暫停（剩 {n} 秒）", { n: left })}</span>
-        <span className="block h-1.5 overflow-hidden rounded-full bg-black/30" aria-hidden="true">
-          <span className="block h-full rounded-full bg-gradient-to-r from-gold to-amber" style={{ width: `${pct}%` }} />
-        </span>
-      </span>
-    );
-  }
-  if (at === null) return <span>{t("下一手即將開始。")}</span>;
-  const left = Math.max(0, Math.ceil((at - now) / 1000));
+    if (paused || at === null) return;
+    const id = setInterval(() => tick((n) => n + 1), 250);
+    return () => clearInterval(id);
+  }, [paused, at]);
+
+  const remainingSec = paused
+    ? Math.max(0, frozen ?? 0)
+    : at !== null
+      ? Math.max(0, (at - Date.now()) / 1000)
+      : null;
+  if (remainingSec === null) return <span>{t("下一手即將開始。")}</span>;
+
+  const displayN = Math.max(0, Math.ceil(remainingSec));
+  const total = Math.max(spanSec ?? displayN, displayN, 1);
+  const pct = Math.min(100, (remainingSec / total) * 100);
   return (
     <span className="flex min-w-40 flex-1 flex-col gap-1">
-      <span>{t("下一手 {n} 秒後開始", { n: left })}</span>
+      <span>
+        {paused
+          ? t("下一手已暫停（剩 {n} 秒）", { n: displayN })
+          : t("下一手 {n} 秒後開始", { n: displayN })}
+      </span>
       <span className="block h-1.5 overflow-hidden rounded-full bg-black/30" aria-hidden="true">
         <span className="block h-full rounded-full bg-gradient-to-r from-gold to-amber"
-          style={{ width: go ? "0%" : "100%", transition: go ? `width ${total}ms linear` : "none" }} />
+          style={{ width: `${pct}%`, transition: "none" }} />
       </span>
     </span>
   );

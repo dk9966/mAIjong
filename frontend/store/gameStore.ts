@@ -79,6 +79,8 @@ interface GameState {
   nextHandPaused: boolean;
   /** frozen seconds left while paused */
   nextHandRemaining: number | null;
+  /** full countdown length for the current between-hand wait (bar denominator) */
+  nextHandSpanSec: number | null;
   gameEnd: GameEnd | null;
   hint: Hint | null;
   coach: CoachNoteData | null;
@@ -160,6 +162,7 @@ const initial = {
   nextHandAt: null,
   nextHandPaused: false,
   nextHandRemaining: null,
+  nextHandSpanSec: null,
   gameEnd: null,
   hint: null,
   coach: null,
@@ -177,8 +180,22 @@ export const useGame = create<GameState>((set, get) => ({
   reset: () => set({ ...initial }),
   select: (selected) => set({ selected }),
   dismissResult: () => set({ win: null, drawn: false, drawInfo: null }),
-  pauseNextHand: () => get().sender?.({ type: "PAUSE_NEXT_HAND" }),
-  resumeNextHand: () => get().sender?.({ type: "RESUME_NEXT_HAND" }),
+  pauseNextHand: () => {
+    const st = get();
+    if (st.nextHandAt !== null && !st.nextHandPaused) {
+      const sec = Math.max(0, (st.nextHandAt - Date.now()) / 1000);
+      set({ nextHandPaused: true, nextHandRemaining: sec, nextHandAt: null });
+    }
+    st.sender?.({ type: "PAUSE_NEXT_HAND" });
+  },
+  resumeNextHand: () => {
+    const st = get();
+    if (st.nextHandPaused && st.nextHandRemaining !== null) {
+      const sec = st.nextHandRemaining;
+      set({ nextHandPaused: false, nextHandRemaining: null, nextHandAt: Date.now() + sec * 1000 });
+    }
+    st.sender?.({ type: "RESUME_NEXT_HAND" });
+  },
   startNextHandNow: () => get().sender?.({ type: "START_NEXT_HAND_NOW" }),
   act: (a) => {
     get().sender?.({ type: "ACTION", payload: a });
@@ -215,6 +232,7 @@ export const useGame = create<GameState>((set, get) => ({
         useAccount.getState().resetHandRewards();
         set({
           win: null, drawn: false, drawInfo: null, nextHandAt: null, nextHandPaused: false,
+          nextHandRemaining: null, nextHandSpanSec: null,
           log: [], gameEnd: null,
           room: room ? { ...room, status: "IN_GAME" } : room,
         });
@@ -256,10 +274,17 @@ export const useGame = create<GameState>((set, get) => ({
       case "NEXT_HAND_IN": {
         const paused = Boolean(p.paused);
         const seconds = Number(p.seconds ?? 0);
+        const prev = get();
+        const span = paused
+          ? prev.nextHandSpanSec
+          : (prev.nextHandSpanSec !== null && seconds <= prev.nextHandSpanSec
+            ? prev.nextHandSpanSec
+            : seconds);
         set({
           nextHandPaused: paused,
           nextHandAt: paused ? null : Date.now() + seconds * 1000,
           nextHandRemaining: paused ? seconds : null,
+          nextHandSpanSec: paused ? span : (span || seconds),
         });
         break;
       }
