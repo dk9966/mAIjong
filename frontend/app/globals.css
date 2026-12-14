@@ -33,6 +33,7 @@
   --animate-shine: shine 2.6s ease-in-out infinite;
   --animate-pulse-glow: pulse-glow 1.6s ease-in-out infinite;
   --animate-stamp: stamp 520ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  --animate-tenpai-float: tenpai-float 3.2s ease-in-out infinite;
   --animate-wiggle: wiggle 420ms ease-in-out;
   --animate-burst: burst 1.6s cubic-bezier(0.15, 0.8, 0.3, 1) both;
   --animate-flash: flash 700ms ease-out both;
@@ -199,6 +200,10 @@ select::-ms-expand {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  .tenpai-float-wrap {
+    animation: none;
+    filter: drop-shadow(0 8px 16px rgb(0 0 0 / 0.45));
+  }
 }
 
 .call-plaque {
@@ -209,16 +214,31 @@ select::-ms-expand {
   box-shadow: 0 5px 0 #176d51, 0 10px 20px #0005;
 }
 
+.tenpai-float-wrap {
+  display: block;
+  animation: var(--animate-tenpai-float);
+  filter: drop-shadow(0 12px 24px rgb(0 0 0 / 0.5));
+}
+
 .tenpai-seal {
   display: flex; align-items: center; justify-content: center;
-  width: 3.25rem; height: 3.25rem;
+  width: 5.5rem; height: 5.5rem;
   border-radius: 9999px;
   font-family: var(--font-tile);
-  font-size: 1.65rem; font-weight: 800; line-height: 1;
+  font-size: 2.75rem; font-weight: 800; line-height: 1;
   color: #ffe8e8;
   background: radial-gradient(circle at 35% 30%, #ff8a9a 0%, #c41e3a 55%, #8b1528 100%);
-  border: 2px solid rgb(255 210 210 / 0.55);
-  box-shadow: 0 0 0 1px rgb(80 10 22 / 0.5), 0 6px 18px rgb(0 0 0 / 0.45);
+  border: 3px solid rgb(255 210 210 / 0.6);
+  box-shadow: 0 0 0 1px rgb(80 10 22 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.2);
+}
+
+.tenpai-seal--self {
+  opacity: 0.82;
+}
+
+@keyframes tenpai-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
 }
 .table-rotate { display: none; }
 @media (max-width: 640px) and (orientation: portrait) {

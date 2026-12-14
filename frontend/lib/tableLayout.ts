@@ -77,14 +77,31 @@ export function seatStamp(rel: number, g: TableLayout): { x: number; y: number }
   ][rel];
 }
 
-/** Persistent 聽 badge: beside the meld zone, clear of the human hand row. */
-export function seatTenpaiBadge(rel: number, g: TableLayout): { x: number; y: number } {
-  const d = g.L * 0.34;
-  const side = g.L * 0.28;
-  return [
-    { x: g.cx + side, y: g.H - g.handBlock - 28 },
-    { x: g.cx + d, y: g.cy - g.sdH * 1.2 },
-    { x: g.cx, y: g.cy - d },
-    { x: g.cx - d, y: g.cy - g.sdH * 1.2 },
-  ][rel];
+/** Screen position for the 聽 badge, centered over a seat's hand / meld row (matches Pixi layout). */
+export function seatTenpaiHover(rel: number, g: TableLayout): { x: number; y: number } {
+  const oppTileH = (g.sd * 0.98 * TILE_H) / TILE_W;
+  /** local Y of the opponent hand row in the rotated table area (see drawOpponent). */
+  const handY = g.L / 2 - oppTileH / 2 - 8;
+  /** toward the meld end of the row in local +X */
+  const handX = g.L * 0.08;
+
+  const rotate = (lx: number, ly: number) => {
+    const t = (-rel * Math.PI) / 2;
+    return {
+      x: g.cx + lx * Math.cos(t) - ly * Math.sin(t),
+      y: g.cy + lx * Math.sin(t) + ly * Math.cos(t),
+    };
+  };
+
+  if (rel === 0) {
+    const rowY = g.handRows === 2
+      ? g.H - g.handBlock + g.handH * 0.42
+      : g.H - g.handBlock - g.handH * 0.42;
+    return {
+      x: g.cx + Math.min(g.W * 0.24, g.L * 0.2),
+      y: rowY,
+    };
+  }
+
+  return rotate(handX, handY);
 }
