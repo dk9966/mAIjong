@@ -208,6 +208,18 @@ select::-ms-expand {
   border-radius: 10px; font-size: 40px; font-weight: 700; line-height: 1;
   box-shadow: 0 5px 0 #176d51, 0 10px 20px #0005;
 }
+
+.tenpai-seal {
+  display: flex; align-items: center; justify-content: center;
+  width: 3.25rem; height: 3.25rem;
+  border-radius: 9999px;
+  font-family: var(--font-tile);
+  font-size: 1.65rem; font-weight: 800; line-height: 1;
+  color: #ffe8e8;
+  background: radial-gradient(circle at 35% 30%, #ff8a9a 0%, #c41e3a 55%, #8b1528 100%);
+  border: 2px solid rgb(255 210 210 / 0.55);
+  box-shadow: 0 0 0 1px rgb(80 10 22 / 0.5), 0 6px 18px rgb(0 0 0 / 0.45);
+}
 .table-rotate { display: none; }
 @media (max-width: 640px) and (orientation: portrait) {
   .table-rotate { display: flex; }

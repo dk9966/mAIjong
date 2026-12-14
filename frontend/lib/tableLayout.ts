@@ -76,3 +76,15 @@ export function seatStamp(rel: number, g: TableLayout): { x: number; y: number }
     { x: g.cx - d, y: g.cy },
   ][rel];
 }
+
+/** Persistent 聽 badge: beside the meld zone, clear of the human hand row. */
+export function seatTenpaiBadge(rel: number, g: TableLayout): { x: number; y: number } {
+  const d = g.L * 0.34;
+  const side = g.L * 0.28;
+  return [
+    { x: g.cx + side, y: g.H - g.handBlock - 28 },
+    { x: g.cx + d, y: g.cy - g.sdH * 1.2 },
+    { x: g.cx, y: g.cy - d },
+    { x: g.cx - d, y: g.cy - g.sdH * 1.2 },
+  ][rel];
+}

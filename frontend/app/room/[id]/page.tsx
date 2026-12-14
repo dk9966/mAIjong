@@ -13,6 +13,7 @@ import { ResultOverlay } from "@/components/HUD/ResultOverlay";
 import { SidePanel } from "@/components/HUD/SidePanel";
 import { HandList, TableAnnouncer, useTableKeys } from "@/components/HUD/TableAccess";
 import { TableFelt, TableHud, useTableLayout } from "@/components/Board/TableOverlay";
+import { GameSettings } from "@/components/Game/GameSettings";
 import { SoundToggle } from "@/components/Game/SoundToggle";
 import { GameButton } from "@/components/Game/GameButton";
 import { WaitingRoom } from "@/components/HUD/WaitingRoom";
@@ -142,7 +143,11 @@ export default function RoomPage() {
           </span>
         )}
         {STATUS_TEXT[status] && <span className="text-zhong">{t(STATUS_TEXT[status])}</span>}
-        <div className="ml-auto flex items-center gap-3"><SoundToggle /><LocaleToggle /></div>
+        <div className="ml-auto flex items-center gap-3">
+          <GameSettings />
+          <SoundToggle />
+          <LocaleToggle />
+        </div>
       </header>
       <div className="flex min-h-0 flex-1">
         <section ref={tableRef} className="relative min-w-0 flex-1 overflow-hidden">

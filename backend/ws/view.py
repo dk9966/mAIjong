@@ -9,7 +9,14 @@ from engine.actions import ActionType
 from engine.game import GameState, Phase, acting_players, get_legal_actions
 from engine.hand import MeldType
 from engine.shanten import shanten_after_discards
-from engine.ting import is_tenpai, waiting_tiles
+from engine.ting import is_seat_tenpai, is_tenpai, waiting_tiles
+
+
+def _pending_draw(s: GameState, player: int) -> int | None:
+    """Fresh draw held aside for tenpai while discarding (3n+2 → 3n+1 check)."""
+    if s.phase is Phase.DISCARD and s.turn == player:
+        return s.last_draw
+    return None
 
 
 def masked_state(s: GameState, seat: int | None, reveal_all: bool = False) -> dict[str, Any]:
@@ -41,6 +48,12 @@ def masked_state(s: GameState, seat: int | None, reveal_all: bool = False) -> di
             "tsumogiri": flags[p],
             "score": s.scores[p],
             "declared_ting": s.declared_ting[p],
+            "tenpai": (
+                s.phase is not Phase.ENDED
+                and is_seat_tenpai(
+                    s.hands[p], len(s.melds[p]), pending_draw=_pending_draw(s, p),
+                )
+            ),
             **({"waits": ready_waits(s, p)} if own and s.phase is not Phase.ENDED else {}),
         })
     return {
