@@ -6,7 +6,8 @@ import { TABLE_CLOTHS } from "@/lib/cosmetics";
 import { splitLevel, useT } from "@/lib/i18n";
 import type { GameView } from "@/lib/protocol";
 import { sfx } from "@/lib/sfx";
-import { type TableLayout, relSeat, seatCorner, seatStamp, tableLayout } from "@/lib/tableLayout";
+import { type TableLayout, relSeat, seatCorner, seatStamp, seatTenpaiHover, tableLayout } from "@/lib/tableLayout";
+import { useGamePrefs } from "@/lib/gamePrefs";
 import { windName } from "@/lib/tiles";
 import { useAccount } from "@/store/accountStore";
 import { useGame } from "@/store/gameStore";
@@ -65,6 +66,17 @@ function Stamp({ text, colors }: { text: string; colors: [string, string] }) {
     <span className="call-plaque animate-stamp font-tile"
       style={{ borderColor: colors[1] }}>
       {text}
+    </span>
+  );
+}
+
+function TenpaiSeal({ self = false }: { self?: boolean }) {
+  const t = useT();
+  return (
+    <span className="tenpai-float-wrap animate-pop-in">
+      <span className={`tenpai-seal${self ? " tenpai-seal--self" : ""}`} role="img" aria-label={t("聽牌")}>
+        {t("聽")}
+      </span>
     </span>
   );
 }
@@ -128,6 +140,7 @@ export function TableHud({ g, view, names, timeLimit = null }: {
   const t = useT();
   const effects = useGame((s) => s.effects);
   const clocks = useTurnClock(view, timeLimit);
+  const showOpponentTenpai = useGamePrefs((s) => s.showOpponentTenpai);
   const me = view.you ?? 0;
   return (
     <div className="pointer-events-none absolute inset-0">
@@ -181,6 +194,18 @@ export function TableHud({ g, view, names, timeLimit = null }: {
             <Stamp text={t(st.text)} colors={st.colors} />
           </Abs>
         ) : null;
+      })}
+      {view.phase !== "ENDED" && view.players.map((p) => {
+        if (!p.tenpai) return null;
+        const rel = relSeat(p.seat, me);
+        if (rel !== 0 && !showOpponentTenpai) return null;
+        const pos = seatTenpaiHover(rel, g);
+        return (
+          <Abs key={`tenpai-${p.seat}`} x={pos.x} y={pos.y}
+            className={`z-20 ${g.compact ? "scale-[0.92]" : ""}`}>
+            <TenpaiSeal self={rel === 0} />
+          </Abs>
+        );
       })}
     </div>
   );

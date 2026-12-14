@@ -624,6 +624,9 @@ const EN: Record<string, string> = {
   "打出 {tile} 並宣告聽牌": "Discard {tile} and declare ready",
   "打出 {tile}": "Discard {tile}",
   "提示": "Hint",
+  "遊戲設定": "Game settings",
+  "顯示對手聽牌": "Show opponents' tenpai",
+  "在牌桌上顯示對手聽牌標記（預設開啟）": "Show a 聽 badge on opponents when they are one tile from winning (on by default).",
   "延長 15 秒": "+15 s",
   "剩餘 {n} 秒": "{n} seconds left",
   // hint & coach

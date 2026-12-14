@@ -14,6 +14,7 @@ import { SidePanel } from "@/components/HUD/SidePanel";
 import { HandList, TableAnnouncer, useTableKeys } from "@/components/HUD/TableAccess";
 import { TableFelt, TableHud, useTableLayout } from "@/components/Board/TableOverlay";
 import { BotSpeedControl } from "@/components/Game/BotSpeedControl";
+import { GameSettings } from "@/components/Game/GameSettings";
 import { SoundToggle } from "@/components/Game/SoundToggle";
 import { GameButton } from "@/components/Game/GameButton";
 import { WaitingRoom } from "@/components/HUD/WaitingRoom";
@@ -143,8 +144,13 @@ export default function RoomPage() {
           </span>
         )}
         {STATUS_TEXT[status] && <span className="text-zhong">{t(STATUS_TEXT[status])}</span>}
+<<<<<<< HEAD
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <BotSpeedControl />
+=======
+        <div className="ml-auto flex items-center gap-3">
+          <GameSettings />
+>>>>>>> origin/cursor/tenpai-indicator-9a0e
           <SoundToggle />
           <LocaleToggle />
         </div>
