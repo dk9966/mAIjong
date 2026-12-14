@@ -67,7 +67,7 @@ class RoomConfig:
     tai_cap: int | None = None
     bot_levels: list[int | None] = field(default_factory=lambda: [None, None, None, None])
     bot_delay: float = 0.6
-    next_hand_delay: float = 4.0
+    next_hand_delay: float = 30.0
     quick_wait: float = 30.0
     public: bool = False
     tutor: bool = False  # guided game: coach notes after every discard
@@ -140,6 +140,9 @@ class Room:
         self.hand_seed: int | None = None  # seed of the current hand (for recovery)
         self.hand_started_at: float | None = None  # wall clock, for games.result duration_s
         self.quick_ratings: list[float] = []  # ratings of people who joined a quick match
+        self._next_hand_deadline: float | None = None
+        self._next_hand_paused = False
+        self._next_hand_remaining: float | None = None  # frozen countdown while paused
         self._dirty = False
         self._writer_task: asyncio.Task[None] | None = None
         for i, lvl in enumerate(config.bot_levels):
@@ -161,6 +164,27 @@ class Room:
             if s and user_id and s.user_id == user_id:
                 return s.index
         return None
+
+    def _solo_human_pacing(self, requester: int) -> bool:
+        """True when the only human at the table is asking to pace the between-hand countdown."""
+        humans = [s.index for s in self.seats if s and not s.is_bot]
+        bots = sum(1 for s in self.seats if s and s.is_bot)
+        return len(humans) == 1 and bots == 3 and humans[0] == requester
+
+    def _next_hand_seconds_left(self) -> float:
+        if self.status != "ROUND_END":
+            return 0.0
+        if self._next_hand_paused:
+            return max(0.0, self._next_hand_remaining or 0.0)
+        if self._next_hand_deadline is None:
+            return 0.0
+        return max(0.0, self._next_hand_deadline - time.time())
+
+    async def _broadcast_next_hand_in(self) -> None:
+        await self._broadcast("NEXT_HAND_IN", {
+            "seconds": round(self._next_hand_seconds_left(), 1),
+            "paused": self._next_hand_paused,
+        })
 
     def join(self, user_id: str | None, name: str, seat: int | None = None) -> int:
         existing = self.seat_of(user_id)
@@ -338,8 +362,38 @@ class Room:
                 await self._sync_one(seat, None)
             elif kind == "HINT_REQUEST":
                 await self._hint(seat)
+            elif kind in ("PAUSE_NEXT_HAND", "RESUME_NEXT_HAND", "START_NEXT_HAND_NOW"):
+                await self._next_hand_control(seat, kind)
             else:
                 await self._error(seat, "UNKNOWN_MESSAGE", f"unknown type {kind!r}")
+
+    async def _next_hand_control(self, seat: int, kind: str) -> None:
+        if not self._solo_human_pacing(seat):
+            await self._error(seat, "FORBIDDEN", "只有單人對三機器人時可以控制下一手倒數")
+            return
+        if self.status != "ROUND_END":
+            await self._error(seat, "INVALID_STATE", "目前沒有下一手倒數")
+            return
+        if kind == "PAUSE_NEXT_HAND":
+            if self._next_hand_paused:
+                return
+            self._next_hand_paused = True
+            self._next_hand_remaining = self._next_hand_seconds_left()
+            await self._broadcast_next_hand_in()
+            return
+        if kind == "RESUME_NEXT_HAND":
+            if not self._next_hand_paused:
+                return
+            remaining = max(0.0, self._next_hand_remaining or 0.0)
+            self._next_hand_paused = False
+            self._next_hand_remaining = None
+            self._next_hand_deadline = time.time() + remaining
+            await self._broadcast_next_hand_in()
+            return
+        # START_NEXT_HAND_NOW
+        self._next_hand_paused = False
+        self._next_hand_remaining = None
+        self._next_hand_deadline = time.time()
 
     @property
     def ranked(self) -> bool:
@@ -616,22 +670,32 @@ class Room:
             self._persist()
             return
         self.status = "ROUND_END"
+        self._next_hand_paused = False
+        self._next_hand_remaining = None
+        self._next_hand_deadline = time.time() + self.config.next_hand_delay
         self._persist()
-        await self._broadcast("NEXT_HAND_IN", {"seconds": self.config.next_hand_delay})
+        await self._broadcast_next_hand_in()
         self._spawn(self._next_hand_later(self.version))
 
     async def _next_hand_later(self, version: int) -> None:
-        await asyncio.sleep(self.config.next_hand_delay)
-        async with self.lock:
-            if self.version != version or self.status != "ROUND_END":
+        while True:
+            await asyncio.sleep(0.2)
+            async with self.lock:
+                if self.version != version or self.status != "ROUND_END":
+                    return
+                if self._next_hand_paused or self._next_hand_deadline is None:
+                    continue
+                if time.time() < self._next_hand_deadline:
+                    continue
+                assert self.match is not None
+                self._next_hand_deadline = None
+                self.status = "IN_GAME"
+                await self._broadcast("NEXT_ROUND", {
+                    "dealer": self.match.dealer, "dealer_streak": self.match.dealer_streak,
+                    "round_wind": self.match.round_wind,
+                })
+                await self._new_hand()
                 return
-            assert self.match is not None
-            self.status = "IN_GAME"
-            await self._broadcast("NEXT_ROUND", {
-                "dealer": self.match.dealer, "dealer_streak": self.match.dealer_streak,
-                "round_wind": self.match.round_wind,
-            })
-            await self._new_hand()
 
     # ------------------------------------------------------------ messaging
     def _audience(self) -> list[tuple[Socket, int | None]]:
@@ -698,6 +762,9 @@ class Room:
             "game_id": self.game.game_id if self.game is not None else None,
             "public": self.public(),
             "quick_ratings": list(self.quick_ratings),
+            "next_hand_deadline": self._next_hand_deadline,
+            "next_hand_paused": self._next_hand_paused,
+            "next_hand_remaining": self._next_hand_remaining,
         }
 
     def _persist(self) -> None:
@@ -741,6 +808,9 @@ class Room:
             self.match = MatchState(**{**m, "rules": Rules(**m["rules"])})
         self.hand_seed = snap["hand_seed"]
         self.quick_ratings = list(snap.get("quick_ratings") or [])
+        self._next_hand_deadline = snap.get("next_hand_deadline")
+        self._next_hand_paused = bool(snap.get("next_hand_paused"))
+        self._next_hand_remaining = snap.get("next_hand_remaining")
         if self.status == "IN_GAME" and self.match is not None and self.hand_seed is not None:
             g = start_hand(self.match, seed=self.hand_seed)
             if snap.get("game_id"):
@@ -781,6 +851,11 @@ class Room:
                 await self._send(t, "STATE_UPDATE", masked_state(self.game, seat))
                 if seat is not None and seat in acting_players(self.game):
                     await self._send(t, "ACTION_REQUEST", self._request(seat))
+            if self.status == "ROUND_END":
+                await self._send(t, "NEXT_HAND_IN", {
+                    "seconds": round(self._next_hand_seconds_left(), 1),
+                    "paused": self._next_hand_paused,
+                })
 
     def _close_agents(self) -> None:
         for st in self.seats:

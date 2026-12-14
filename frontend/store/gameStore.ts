@@ -75,6 +75,12 @@ interface GameState {
   drawInfo: { tenpai: boolean[]; declared: boolean[] } | null;
   /** epoch ms when the next hand starts (NEXT_HAND_IN), for the result countdown */
   nextHandAt: number | null;
+  /** server paused the between-hand countdown (solo vs bots only) */
+  nextHandPaused: boolean;
+  /** frozen seconds left while paused */
+  nextHandRemaining: number | null;
+  /** full countdown length for the current between-hand wait (bar denominator) */
+  nextHandSpanSec: number | null;
   gameEnd: GameEnd | null;
   hint: Hint | null;
   coach: CoachNoteData | null;
@@ -84,6 +90,8 @@ interface GameState {
   away: Record<number, number>;
   /** the last hand the server has finished saving, so its replay link opens */
   savedGameId: string | null;
+  /** false after “看牌桌”; hand result data stays until the next deal */
+  resultOverlayOpen: boolean;
   error: string | null;
   sender: ((msg: object) => void) | null;
   setStatus: (s: Status) => void;
@@ -95,6 +103,10 @@ interface GameState {
   requestHint: () => void;
   closeHint: () => void;
   dismissResult: () => void;
+  showResultOverlay: () => void;
+  pauseNextHand: () => void;
+  resumeNextHand: () => void;
+  startNextHandNow: () => void;
   reset: () => void;
 }
 
@@ -151,12 +163,16 @@ const initial = {
   drawn: false,
   drawInfo: null,
   nextHandAt: null,
+  nextHandPaused: false,
+  nextHandRemaining: null,
+  nextHandSpanSec: null,
   gameEnd: null,
   hint: null,
   coach: null,
   away: {},
   scenarioResult: null,
   savedGameId: null,
+  resultOverlayOpen: true,
   error: null,
   sender: null,
 };
@@ -167,7 +183,25 @@ export const useGame = create<GameState>((set, get) => ({
   setSender: (sender) => set({ sender }),
   reset: () => set({ ...initial }),
   select: (selected) => set({ selected }),
-  dismissResult: () => set({ win: null, drawn: false, drawInfo: null }),
+  dismissResult: () => set({ resultOverlayOpen: false }),
+  showResultOverlay: () => set({ resultOverlayOpen: true }),
+  pauseNextHand: () => {
+    const st = get();
+    if (st.nextHandAt !== null && !st.nextHandPaused) {
+      const sec = Math.max(0, (st.nextHandAt - Date.now()) / 1000);
+      set({ nextHandPaused: true, nextHandRemaining: sec, nextHandAt: null });
+    }
+    st.sender?.({ type: "PAUSE_NEXT_HAND" });
+  },
+  resumeNextHand: () => {
+    const st = get();
+    if (st.nextHandPaused && st.nextHandRemaining !== null) {
+      const sec = st.nextHandRemaining;
+      set({ nextHandPaused: false, nextHandRemaining: null, nextHandAt: Date.now() + sec * 1000 });
+    }
+    st.sender?.({ type: "RESUME_NEXT_HAND" });
+  },
+  startNextHandNow: () => get().sender?.({ type: "START_NEXT_HAND_NOW" }),
   act: (a) => {
     get().sender?.({ type: "ACTION", payload: a });
     set({ legal: [], deadline: null, waits: {}, selected: null, hint: null });
@@ -202,7 +236,9 @@ export const useGame = create<GameState>((set, get) => ({
         const room = get().room;
         useAccount.getState().resetHandRewards();
         set({
-          win: null, drawn: false, drawInfo: null, nextHandAt: null, log: [], gameEnd: null,
+          win: null, drawn: false, drawInfo: null, nextHandAt: null, nextHandPaused: false,
+          nextHandRemaining: null, nextHandSpanSec: null, resultOverlayOpen: true,
+          log: [], gameEnd: null,
           room: room ? { ...room, status: "IN_GAME" } : room,
         });
         break;
@@ -233,18 +269,33 @@ export const useGame = create<GameState>((set, get) => ({
         break;
       }
       case "WIN_DECLARED":
-        set({ win: p as unknown as WinPayload, legal: [], deadline: null, waits: {} });
+        set({ win: p as unknown as WinPayload, legal: [], deadline: null, waits: {},
+          resultOverlayOpen: true });
         break;
       case "ROUND_DRAW":
-        set({ drawn: true, legal: [], deadline: null,
+        set({ drawn: true, legal: [], deadline: null, resultOverlayOpen: true,
           drawInfo: Array.isArray(p.tenpai)
             ? { tenpai: p.tenpai as boolean[], declared: (p.declared as boolean[] | undefined) ?? [] } : null });
         break;
-      case "NEXT_HAND_IN":
-        set({ nextHandAt: Date.now() + Number(p.seconds ?? 0) * 1000 });
+      case "NEXT_HAND_IN": {
+        const paused = Boolean(p.paused);
+        const seconds = Number(p.seconds ?? 0);
+        const prev = get();
+        const span = paused
+          ? prev.nextHandSpanSec
+          : (prev.nextHandSpanSec !== null && seconds <= prev.nextHandSpanSec
+            ? prev.nextHandSpanSec
+            : seconds);
+        set({
+          nextHandPaused: paused,
+          nextHandAt: paused ? null : Date.now() + seconds * 1000,
+          nextHandRemaining: paused ? seconds : null,
+          nextHandSpanSec: paused ? span : (span || seconds),
+        });
         break;
+      }
       case "GAME_END":
-        set({ gameEnd: p as unknown as GameEnd });
+        set({ gameEnd: p as unknown as GameEnd, resultOverlayOpen: true });
         break;
       case "CHAT":
         set({ chat: [...get().chat.slice(-100), { seat: p.seat as number, message: p.message as string, at: Date.now() }] });

@@ -15,6 +15,7 @@ import { useGame } from "@/store/gameStore";
 import { Medal } from "@/components/Game/Medal";
 import { Check } from "lucide-react";
 import { ScenarioWrapUp } from "@/components/HUD/ScenarioPanel";
+import { useNextHandCountdown, useSoloHumanPacing } from "@/components/HUD/useNextHandCountdown";
 
 /** Confetti-like burst in the colours of the equipped win effect. */
 function Burst({ effect, big }: { effect: string; big: boolean }) {
@@ -193,30 +194,41 @@ function Rewards() {
   );
 }
 
-/** Shrinking bar until the next hand deals. */
+/** Shrinking bar until the next hand deals (tick-based so pause freezes in place). */
 function NextHandBar() {
   const t = useT();
-  const at = useGame((s) => s.nextHandAt);
-  const [now, setNow] = useState(() => Date.now());
-  const [go, setGo] = useState(false);
-  const [total, setTotal] = useState(0);
-  useEffect(() => {
-    if (at === null) return;
-    setTotal(Math.max(1, at - Date.now()));
-    setGo(false);
-    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setGo(true)));
-    const id = setInterval(() => setNow(Date.now()), 250);
-    return () => { cancelAnimationFrame(raf); clearInterval(id); };
-  }, [at]);
-  if (at === null) return <span>{t("下一手即將開始。")}</span>;
-  const left = Math.max(0, Math.ceil((at - now) / 1000));
+  const { displayN, pct, paused, active } = useNextHandCountdown();
+  if (!active || displayN === null) return <span>{t("下一手即將開始。")}</span>;
   return (
     <span className="flex min-w-40 flex-1 flex-col gap-1">
-      <span>{t("下一手 {n} 秒後開始", { n: left })}</span>
+      <span>
+        {paused
+          ? t("下一手已暫停（剩 {n} 秒）", { n: displayN })
+          : t("下一手 {n} 秒後開始", { n: displayN })}
+      </span>
       <span className="block h-1.5 overflow-hidden rounded-full bg-black/30" aria-hidden="true">
         <span className="block h-full rounded-full bg-gradient-to-r from-gold to-amber"
-          style={{ width: go ? "0%" : "100%", transition: go ? `width ${total}ms linear` : "none" }} />
+          style={{ width: `${pct}%`, transition: "none" }} />
       </span>
+    </span>
+  );
+}
+
+function NextHandControls() {
+  const t = useT();
+  const paused = useGame((s) => s.nextHandPaused);
+  const pause = useGame((s) => s.pauseNextHand);
+  const resume = useGame((s) => s.resumeNextHand);
+  const now = useGame((s) => s.startNextHandNow);
+  if (!useSoloHumanPacing()) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      {paused ? (
+        <GameButton variant="blue" size="sm" onClick={resume}>{t("繼續倒數")}</GameButton>
+      ) : (
+        <GameButton variant="blue" size="sm" onClick={pause}>{t("暫停倒數")}</GameButton>
+      )}
+      <GameButton variant="ghost" size="sm" onClick={now}>{t("立刻開始下一手")}</GameButton>
     </span>
   );
 }
@@ -231,6 +243,7 @@ export function ResultOverlay({ names }: { names: string[] }) {
   const gameEnd = useGame((s) => s.gameEnd);
   const scenario = useGame((s) => s.room?.scenario ?? null);
   const dismiss = useGame((s) => s.dismissResult);
+  const overlayOpen = useGame((s) => s.resultOverlayOpen);
   const gameId = useGame((s) => s.view?.game_id);
   const replayReady = useGame((s) => s.savedGameId !== null && s.savedGameId === s.view?.game_id);
   const mySeat = useGame((s) => s.seat);
@@ -268,6 +281,7 @@ export function ResultOverlay({ names }: { names: string[] }) {
   }, [stage, shownTai, items.length, win]);
 
   if (!win && !drawn && !gameEnd) return null;
+  if (!overlayOpen) return null;
   const big = total >= 5;
   const huge = total >= 10;
   const runningTai = items.slice(0, shownTai).reduce((n, it) => n + it.tai, 0)
@@ -370,8 +384,9 @@ export function ResultOverlay({ names }: { names: string[] }) {
             </div>
           </div>
         ) : (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm text-mist">
+          <div className="mt-6 flex flex-col gap-3 text-sm text-mist sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <NextHandBar />
+            <NextHandControls />
             {gameId && replayReady && (
               <a href={`/replay/${gameId}`} target="_blank" rel="noreferrer" className="text-cyan underline">
                 {t("看這手錄影")}
