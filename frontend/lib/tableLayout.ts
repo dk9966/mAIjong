@@ -48,6 +48,32 @@ export function tableLayout(W: number, H: number): TableLayout {
     handRows: 1, handBlock };
 }
 
+export function playAreaRect(g: TableLayout): { x: number; y: number; w: number; h: number } {
+  return { x: g.cx - g.L / 2, y: g.cy - g.L / 2, w: g.L, h: g.L };
+}
+
+function rectOverlapArea(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number },
+): number {
+  const left = Math.max(a.x, b.x);
+  const right = Math.min(a.x + a.w, b.x + b.w);
+  const top = Math.max(a.y, b.y);
+  const bottom = Math.min(a.y + a.h, b.y + b.h);
+  if (right <= left || bottom <= top) return 0;
+  return (right - left) * (bottom - top);
+}
+
+/** Share of the tile rectangle that lies inside the central play square (0–1). */
+export function tileOverPlayFraction(
+  tile: { x: number; y: number; w: number; h: number },
+  g: TableLayout,
+): number {
+  const area = tile.w * tile.h;
+  if (area <= 0) return 0;
+  return rectOverlapArea(tile, playAreaRect(g)) / area;
+}
+
 /** Seat position relative to the viewer: 0 bottom (you), 1 right, 2 top, 3 left. */
 export const relSeat = (seat: number, me: number) => (seat - me + 4) % 4;
 

@@ -3,6 +3,7 @@
 import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
 import { useEffect, useRef } from "react";
 import type { GameView, MeldView, PlayerView } from "@/lib/protocol";
+import { HandDragController } from "@/lib/handDrag";
 import { sfx } from "@/lib/sfx";
 import { type TableLayout, relSeat, tableLayout } from "@/lib/tableLayout";
 import { TILE_H, TILE_W, ensureTileFont, tileBack, tileCanvas } from "@/lib/tilePainter";
@@ -177,13 +178,13 @@ interface Scene {
   selected: number | null;
   discardable: Set<number>;
   onTile: (tile: number) => void;
+  handDrag: HandDragController | null;
 }
 
-function render(app: Application, tex: Textures, sc: Scene) {
-  const stage = app.stage;
+function render(app: Application, root: Container, tex: Textures, sc: Scene) {
   pool = poolFor(app);
   pool.releaseAll(); // pooled tile sprites survive; containers and graphics are rebuilt
-  stage.removeChildren().forEach((ch) => ch.destroy({ children: true }));
+  root.removeChildren().forEach((ch) => ch.destroy({ children: true }));
   let mem = memories.get(app);
   if (!mem || mem.gameId !== sc.view.game_id) {
     mem = { gameId: sc.view.game_id, rivers: sc.view.players.map((p) => p.discards.length),
@@ -201,12 +202,12 @@ function render(app: Application, tex: Textures, sc: Scene) {
     area.x = g.cx;
     area.y = g.cy;
     area.rotation = (-rel * Math.PI) / 2;
-    stage.addChild(area);
+    root.addChild(area);
     drawRiver(app, mem, area, tex, p, g, !!last && last[0] === p.seat, sc.selected);
     if (rel !== 0) drawOpponent(area, tex, p, g, sc.selected);
   }
   mem.rivers = sc.view.players.map((p) => p.discards.length);
-  drawMyHand(app, mem, stage, tex, sc.view.players[me], sc, g);
+  drawMyHand(app, mem, root, tex, sc.view.players[me], sc, g);
 }
 
 function drawRiver(app: Application, mem: Memory, area: Container, tex: Textures, p: PlayerView,
@@ -314,10 +315,7 @@ function drawMyHand(app: Application, mem: Memory, stage: Container, tex: Textur
       s.on("pointerout", () => {
         s.y = restY;
       });
-      s.on("pointertap", () => {
-        if (!isSel) sfx.select();
-        sc.onTile(t);
-      });
+      sc.handDrag?.attachTile(s, t, x, restY, w, h);
     }
     if (i === "drawn" && justDrew) tweenIn(app, mem, s, { dx: w * 1.2, dy: -h * 0.3 }, 200);
     x += w;
@@ -355,6 +353,9 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
   const fixedRef = useRef<StaticTable | undefined>(fixed);
   fixedRef.current = fixed;
   const appRef = useRef<Application | null>(null);
+  const contentRef = useRef<Container | null>(null);
+  const dragRef = useRef<Container | null>(null);
+  const handDragRef = useRef<HandDragController | null>(null);
   const texRef = useRef<Textures | null>(null);
   const fontRef = useRef<string>("serif");
   const view = useGame((s) => s.view);
@@ -383,18 +384,67 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
       host.current!.appendChild(app.canvas);
       texRef.current = buildTextures(font);
       appRef.current = app;
-      app.renderer.on("resize", () => redraw());
+      app.stage.eventMode = "static";
+      app.stage.hitArea = app.screen;
+      const content = new Container();
+      const drag = new Container();
+      drag.zIndex = 10;
+      app.stage.sortableChildren = true;
+      app.stage.addChild(content, drag);
+      contentRef.current = content;
+      dragRef.current = drag;
+      handDragRef.current = new HandDragController(
+        app,
+        drag,
+        {
+          getLayout: () => tableLayout(app.screen.width, app.screen.height),
+          getDiscardable: () => {
+            const st = useGame.getState();
+            return new Set(
+              st.legal.filter((a) => a.action_type === "DISCARD" || a.action_type === "TING")
+                .map((a) => a.tile as number),
+            );
+          },
+          onTileTap: (tile) => {
+            const cur = useGame.getState();
+            if (cur.selected !== tile) sfx.select();
+            tileHandlersRef.current.onTile(tile);
+          },
+          onDiscard: (tile) => tileHandlersRef.current.discard(tile),
+          isInteractive: () => !fixedRef.current,
+          requestRedraw: () => redraw(),
+        },
+        (texture, w) => {
+          const s = new Sprite(texture);
+          s.width = w;
+          s.height = (w * TILE_H) / TILE_W;
+          return s;
+        },
+      );
+      app.renderer.on("resize", () => {
+        app.stage.hitArea = app.screen;
+        redraw();
+      });
       redraw();
     })();
     return () => {
       disposed = true;
+      handDragRef.current?.destroy();
+      handDragRef.current = null;
       if (appRef.current) {
         poolFor(appRef.current).destroy();
         appRef.current.destroy(true, { children: true });
         appRef.current = null;
       }
+      contentRef.current = null;
+      dragRef.current = null;
     };
   }, []);
+
+  const tileHandlersRef = useRef<{
+    onTile: (tile: number) => void;
+    discard: (tile: number) => void;
+  }>({ onTile: () => undefined, discard: () => undefined });
 
   const redraw = () => {
     const app = appRef.current;
@@ -402,33 +452,40 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
     if (app && tex && tex.back !== tileBack()) {
       tex = texRef.current = buildTextures(fontRef.current); // a new tile back was equipped
     }
+    if (handDragRef.current?.redrawLocked) return;
+    const content = contentRef.current;
     const st = useGame.getState();
     const f = fixedRef.current;
-    if (app && tex && f) {
-      render(app, tex, { view: f.view, selected: null, discardable: new Set(), onTile: () => undefined });
+    const discard = (tile: number) => {
+      const cur = useGame.getState();
+      const ting = cur.legal.find((a) => a.action_type === "TING" && a.tile === tile);
+      const plain = cur.legal.find((a) => a.action_type === "DISCARD" && a.tile === tile);
+      if (plain) cur.act(plain);
+      else if (ting) cur.act(ting);
+    };
+    const onTile = (tile: number) => {
+      const cur = useGame.getState();
+      if (cur.selected === tile) discard(tile);
+      else cur.select(tile);
+    };
+    tileHandlersRef.current = { onTile, discard };
+    if (app && tex && content && f) {
+      render(app, content, tex, {
+        view: f.view, selected: null, discardable: new Set(), onTile: () => undefined, handDrag: null,
+      });
       return;
     }
-    if (!app || !tex || !st.view) return;
+    if (!app || !tex || !content || !st.view) return;
     const discardable = new Set<number>(
       st.legal.filter((a) => a.action_type === "DISCARD" || a.action_type === "TING")
         .map((a) => a.tile as number),
     );
-    render(app, tex, {
+    render(app, content, tex, {
       view: st.view,
       selected: st.selected,
       discardable,
-      onTile: (tile) => {
-        const cur = useGame.getState();
-        if (cur.selected === tile) {
-          const ting = cur.legal.find((a) => a.action_type === "TING" && a.tile === tile);
-          const plain = cur.legal.find((a) => a.action_type === "DISCARD" && a.tile === tile);
-          // a second tap discards; declaring ready is an explicit button
-          if (plain) cur.act(plain);
-          else if (ting) cur.act(ting);
-        } else {
-          cur.select(tile);
-        }
-      },
+      onTile,
+      handDrag: handDragRef.current,
     });
   };
 
