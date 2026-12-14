@@ -28,4 +28,9 @@ def bot_delay_from_payload(payload: dict[str, object]) -> float:
         return BOT_SPEED_PRESETS[key]
     if "bot_delay" not in payload:
         raise ValueError("expected bot_delay or preset")
-    return clamp_bot_delay(float(payload["bot_delay"]))
+    raw = payload["bot_delay"]
+    try:
+        seconds = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as e:
+        raise ValueError("bot_delay must be a number") from e
+    return clamp_bot_delay(seconds)
