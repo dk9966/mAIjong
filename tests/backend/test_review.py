@@ -25,6 +25,10 @@ def test_hand_review_endpoint(client):
         assert "frame_index" in step and step["frame_index"] >= 1
         assert step["chosen"] and step["suggested"]
         assert "reason" in step
+        pos = step["position"]
+        assert isinstance(pos["hand"], list) and len(pos["hand"]) >= 1
+        assert len(pos["rivers"]) == 4
+        assert "highlight_chosen" in pos and "highlight_suggested" in pos
     frames = client.get(f"/api/v1/games/{gid}/frames").json()["frames"]
     for step in review["steps"]:
         assert 0 < step["frame_index"] < len(frames)

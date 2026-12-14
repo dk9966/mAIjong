@@ -14,6 +14,7 @@ from backend.replay import ReplayError, _header, _start
 from engine import tiles
 from engine.actions import Action, ActionType, decode_action, encode_action
 from engine.game import GameState, Phase, apply_action, get_legal_actions
+from engine.hand import MeldType
 
 _CALL_WORDS = {
     ActionType.PON: "碰",
@@ -51,8 +52,82 @@ class _Step:
     chosen: dict[str, Any]
     suggested: dict[str, Any]
     costly: bool
+    position: dict[str, Any]
     rank: int | None = None
     candidates: list[dict[str, Any]] | None = None
+
+
+def _river_log(state: GameState) -> list[list[dict[str, Any]]]:
+    """Per seat, discards in order; tiles claimed off the river stay listed with claimed=True."""
+    rivers: list[list[dict[str, Any]]] = [[] for _ in range(4)]
+    drawn: list[int | None] = [None] * 4
+    for ev in state.events:
+        p, kind = ev.get("player"), ev.get("type")
+        if p is None:
+            continue
+        if kind == "DRAW":
+            drawn[p] = ev.get("tile")
+        elif kind in ("DISCARD", "TING"):
+            t = ev["tile"]
+            rivers[p].append({"tile": t, "claimed": False, "tsumogiri": drawn[p] == t})
+            drawn[p] = None
+        elif kind in ("PON", "CHI") or (kind == "KONG" and ev.get("kind") == "MING_KONG"):
+            src, t = ev.get("from"), ev.get("tile")
+            if src is not None and t is not None:
+                for entry in reversed(rivers[src]):
+                    if not entry["claimed"] and entry["tile"] == t:
+                        entry["claimed"] = True
+                        break
+            drawn[p] = None
+    return rivers
+
+
+def _step_position(
+    state: GameState, seat: int, chosen: Action, suggested: Action,
+) -> dict[str, Any]:
+    """Table snapshot visible to `seat` at a decision (before the action is applied)."""
+    hand = sorted(state.hands[seat])
+    last_draw = state.last_draw if state.turn == seat and state.phase is Phase.DISCARD else None
+    melds = []
+    for m in state.melds[seat]:
+        melds.append({
+            "type": m.type.value,
+            "tiles": list(m.tiles),
+            "called": m.called,
+            "from_player": m.from_player,
+        })
+    opp_melds = []
+    for p in range(4):
+        if p == seat:
+            continue
+        row = []
+        for m in state.melds[p]:
+            hidden = m.type is MeldType.AN_KONG and state.phase is not Phase.ENDED
+            row.append({
+                "type": m.type.value,
+                "tiles": [None] * 4 if hidden else list(m.tiles),
+                "called": None if hidden else m.called,
+                "from_player": m.from_player,
+            })
+        opp_melds.append({"seat": p, "melds": row})
+    last_discard = None
+    if state.last_discard is not None:
+        who, tile = state.last_discard
+        last_discard = {"seat": who, "tile": tile}
+    return {
+        "hand": hand,
+        "last_draw": last_draw,
+        "melds": melds,
+        "flowers": list(state.flowers[seat]),
+        "opponent_melds": opp_melds,
+        "rivers": _river_log(state),
+        "river_seat_winds": [state.seat_wind(p) for p in range(4)],
+        "last_discard": last_discard,
+        "seat_wind": state.seat_wind(seat),
+        "round_wind": state.round_wind,
+        "highlight_chosen": chosen.tile,
+        "highlight_suggested": suggested.tile,
+    }
 
 
 def _threat_level(state: GameState, seat: int) -> bool:
@@ -156,6 +231,7 @@ def _analyze_discard(state: GameState, seat: int, action: Action) -> _Step:
         chosen=action.to_dict(),
         suggested=suggested.to_dict(),
         costly=costly,
+        position=_step_position(state, seat, action, suggested),
         rank=rank,
         candidates=cands[:6],
     )
@@ -182,6 +258,7 @@ def _analyze_response(state: GameState, seat: int, action: Action) -> _Step:
         chosen=action.to_dict(),
         suggested=expert.to_dict(),
         costly=costly,
+        position=_step_position(state, seat, action, expert),
     )
 
 
@@ -268,6 +345,7 @@ def analyze_review(records: list[dict[str, Any]], seat: int) -> dict[str, Any]:
                 "candidates": s.candidates,
                 "chosen_id": encode_action(_action_from_dict(s.chosen)),
                 "suggested_id": encode_action(_action_from_dict(s.suggested)),
+                "position": s.position,
             }
             for s in steps
         ],
