@@ -36,7 +36,7 @@ class ConfigIn(BaseModel):
     tai_cap: int | None = Field(None, ge=1)
     bot_levels: list[int | None] = Field(default_factory=lambda: _no_bots())
     bot_delay: float = Field(0.6, ge=0, le=5)
-    next_hand_delay: float = Field(4.0, ge=0, le=30)
+    next_hand_delay: float = Field(30.0, ge=0, le=120)
     quick_wait: float = Field(30.0, ge=0, le=120)
     public: bool = False
     tutor: bool = False

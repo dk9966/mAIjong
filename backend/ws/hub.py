@@ -67,7 +67,7 @@ class RoomConfig:
     tai_cap: int | None = None
     bot_levels: list[int | None] = field(default_factory=lambda: [None, None, None, None])
     bot_delay: float = 0.6
-    next_hand_delay: float = 4.0
+    next_hand_delay: float = 30.0
     quick_wait: float = 30.0
     public: bool = False
     tutor: bool = False  # guided game: coach notes after every discard
