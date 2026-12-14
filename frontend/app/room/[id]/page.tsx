@@ -9,6 +9,7 @@ import { AwayNotice } from "@/components/HUD/AwayNotice";
 import { CoachNote } from "@/components/HUD/CoachNote";
 import { ScenarioBanner, ScenarioFeedback } from "@/components/HUD/ScenarioPanel";
 import { HintPanel } from "@/components/HUD/HintPanel";
+import { ReviewToggle } from "@/components/HUD/PostGameReview";
 import { ResultOverlay } from "@/components/HUD/ResultOverlay";
 import { SidePanel } from "@/components/HUD/SidePanel";
 import { HandList, TableAnnouncer, useTableKeys } from "@/components/HUD/TableAccess";
@@ -146,6 +147,7 @@ export default function RoomPage() {
         {STATUS_TEXT[status] && <span className="text-zhong">{t(STATUS_TEXT[status])}</span>}
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <BotSpeedControl />
+          <ReviewToggle />
           <GameSettings />
           <SoundToggle />
           <LocaleToggle />

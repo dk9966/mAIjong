@@ -9,6 +9,8 @@ import { type Annotation, ApiError, apiUrl, authToken, games, type GameSummary, 
 import { actionLabel, describeAction } from "@/lib/actions";
 import { localName, taiName, useT } from "@/lib/i18n";
 import { MissingState } from "@/components/Game/MissingState";
+import { PostGameReview, ReviewToggle } from "@/components/HUD/PostGameReview";
+import { postGameReviewEnabled, subscribePostGameReview } from "@/lib/reviewSettings";
 import { windName } from "@/lib/tiles";
 
 const TableCanvas = dynamic(() => import("@/components/Board/TableCanvas").then((m) => m.TableCanvas), { ssr: false });
@@ -28,6 +30,12 @@ export default function ReplayPage() {
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [reviewOn, setReviewOn] = useState(true);
+
+  useEffect(() => {
+    setReviewOn(postGameReviewEnabled());
+    return subscribePostGameReview(() => setReviewOn(postGameReviewEnabled()));
+  }, []);
 
   useEffect(() => {
     games.frames(id).then((d) => {
@@ -103,6 +111,7 @@ export default function ReplayPage() {
           <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
           {t("顯示所有手牌")}
         </label>
+        <ReviewToggle />
         <div className="ml-auto flex gap-2">
           <button onClick={async () => {
             setActionError(null);
@@ -132,6 +141,13 @@ export default function ReplayPage() {
               {frame.actor === null ? t("開局") : `${names[frame.actor]} ${describeAction(frame.action!)}`}
             </p>
           </div>
+          {reviewOn && (
+            <PostGameReview
+              gameId={id}
+              seat={seat}
+              onJumpFrame={(frame) => setI(frame)}
+            />
+          )}
           {decision && (
             <div>
               <h2 className="font-display text-xl">{t("AI 的判斷")}{decision.timeout ? t("（逾時代打）") : ""}</h2>
