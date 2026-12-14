@@ -300,6 +300,7 @@ const EN: Record<string, string> = {
   "一將（四圈）": "Full game (4 rounds)",
   "開桌中…": "Opening…",
   "開桌": "Open table",
+  "恢復預設值": "Reset to defaults",
   "用房間碼加入": "Join with a code",
   "六碼房間碼": "Six-character room code",
   "加入": "Join",
