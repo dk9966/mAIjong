@@ -14,6 +14,7 @@ import { useAccount } from "@/store/accountStore";
 import { useGame } from "@/store/gameStore";
 import { Medal } from "@/components/Game/Medal";
 import { Check } from "lucide-react";
+import { PostGameReview } from "@/components/HUD/PostGameReview";
 import { ScenarioWrapUp } from "@/components/HUD/ScenarioPanel";
 
 /** Confetti-like burst in the colours of the equipped win effect. */
@@ -370,15 +371,20 @@ export function ResultOverlay({ names }: { names: string[] }) {
             </div>
           </div>
         ) : (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm text-mist">
-            <NextHandBar />
-            {gameId && replayReady && (
-              <a href={`/replay/${gameId}`} target="_blank" rel="noreferrer" className="text-cyan underline">
-                {t("看這手錄影")}
-              </a>
+          <>
+            {stage >= 3 && replayReady && gameId && mySeat !== null && (
+              <PostGameReview gameId={gameId} seat={mySeat} showToggle />
             )}
-            <GameButton variant="ghost" size="sm" onClick={dismiss}>{t("看牌桌")}</GameButton>
-          </div>
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm text-mist">
+              <NextHandBar />
+              {gameId && replayReady && (
+                <a href={`/replay/${gameId}`} target="_blank" rel="noreferrer" className="text-cyan underline">
+                  {t("看這手錄影")}
+                </a>
+              )}
+              <GameButton variant="ghost" size="sm" onClick={dismiss}>{t("看牌桌")}</GameButton>
+            </div>
+          </>
         )}
       </div>
       {win && <Burst effect={effect} big={big} />}

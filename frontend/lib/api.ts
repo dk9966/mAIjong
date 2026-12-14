@@ -240,7 +240,35 @@ export interface Annotation {
   user: string;
 }
 
+export interface ReviewStep {
+  frame_index: number;
+  kind: "discard" | "call";
+  verdict: "best" | "good" | "worse";
+  severity: number;
+  costly: boolean;
+  reason: string;
+  chosen: { action_type: string; tile: number | null };
+  suggested: { action_type: string; tile: number | null };
+  rank: number | null;
+  candidates: { tile: number; name: string; uke_count: number }[] | null;
+  chosen_id: number;
+  suggested_id: number;
+}
+
+export interface HandReview {
+  seat: number;
+  is_human: boolean;
+  accuracy: number;
+  decisions: number;
+  mistake_count: number;
+  point_delta: number;
+  loss_attribution: "neutral" | "mostly_decisions" | "mostly_luck" | "mixed";
+  biggest_mistakes: { frame_index: number; reason: string; severity: number }[];
+  steps: ReviewStep[];
+}
+
 export const games = {
+  review: (id: string, seat: number) => api<HandReview>(`/games/${id}/review?seat=${seat}`),
   frames: (id: string) => api<{ meta: Record<string, unknown>; frames: ReplayFrame[]; game: GameSummary }>(`/games/${id}/frames`),
   replayUrl: (id: string) => api<{ url: string }>(`/games/${id}/replay`),
   annotations: (id: string) => api<Annotation[]>(`/games/${id}/annotations`),
