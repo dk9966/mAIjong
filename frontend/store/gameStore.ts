@@ -3,6 +3,7 @@ import type { Action, GameView, RoomInfo, ScenarioResult, ServerMessage, WinPayl
 import { localName, translate } from "@/lib/i18n";
 import { sfx } from "@/lib/sfx";
 import { type ProgressEvent, useAccount } from "@/store/accountStore";
+import { syncBotSpeedToServer, useBotSpeed } from "@/lib/botSpeed";
 import { tileName } from "@/lib/tiles";
 
 export interface ChatLine {
@@ -132,7 +133,7 @@ function effectFor(ev: Record<string, unknown>, get: () => GameState,
   if (seat === null || seat === undefined || !STAMPED.has(kind)) return;
   const id = ++effectSeq;
   set({ effects: [...get().effects.slice(-4), { id, kind, seat, tile: (ev.tile as number | null) ?? null }] });
-  setTimeout(() => set({ effects: get().effects.filter((e) => e.id !== id) }), 1400);
+  setTimeout(() => set({ effects: get().effects.filter((e) => e.id !== id) }), useBotSpeed.getState().stampMs());
 }
 
 const initial = {
@@ -185,9 +186,23 @@ export const useGame = create<GameState>((set, get) => ({
     const p = msg.payload ?? {};
     const names = (get().room?.seats ?? []).map((s, i) => (s ? localName(s.name) : SEATS[i]));
     switch (msg.type) {
-      case "JOINED":
-        set({ seat: p.seat as number, room: p.room as RoomInfo, error: null });
+      case "JOINED": {
+        const room = p.room as RoomInfo;
+        set({ seat: p.seat as number, room, error: null });
+        useBotSpeed.getState().hydrate();
+        syncBotSpeedToServer(get().sender);
         break;
+      }
+      case "BOT_SPEED": {
+        const delay = Number(p.bot_delay);
+        if (!Number.isFinite(delay)) break;
+        useBotSpeed.getState().applyServerDelay(delay);
+        const room = get().room;
+        if (room) {
+          set({ room: { ...room, config: { ...room.config, bot_delay: delay } } });
+        }
+        break;
+      }
       case "SCENARIO_RESULT":
         set({ scenarioResult: p as unknown as ScenarioResult });
         break;

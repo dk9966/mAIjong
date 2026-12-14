@@ -312,6 +312,11 @@ const EN: Record<string, string> = {
   "切換語言": "Switch language",
   "開啟音效": "Turn sound on",
   "關閉音效": "Turn sound off",
+  "機器人速度": "Bot speed",
+  "慢": "Slow",
+  "標準": "Normal",
+  "快": "Fast",
+  "即時": "Instant",
   // account
   "登出": "Sign out",
   "登入": "Sign in",
