@@ -197,17 +197,34 @@ function Rewards() {
 function NextHandBar() {
   const t = useT();
   const at = useGame((s) => s.nextHandAt);
+  const paused = useGame((s) => s.nextHandPaused);
+  const frozen = useGame((s) => s.nextHandRemaining);
   const [now, setNow] = useState(() => Date.now());
   const [go, setGo] = useState(false);
   const [total, setTotal] = useState(0);
+  const spanSec = useRef(30);
   useEffect(() => {
-    if (at === null) return;
-    setTotal(Math.max(1, at - Date.now()));
+    if (at === null || paused) return;
+    const leftMs = Math.max(1, at - Date.now());
+    spanSec.current = Math.max(spanSec.current, leftMs / 1000);
+    setTotal(leftMs);
     setGo(false);
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setGo(true)));
     const id = setInterval(() => setNow(Date.now()), 250);
     return () => { cancelAnimationFrame(raf); clearInterval(id); };
-  }, [at]);
+  }, [at, paused]);
+  if (paused && frozen !== null) {
+    const left = Math.max(0, Math.ceil(frozen));
+    const pct = Math.min(100, Math.max(0, (left / Math.max(spanSec.current, 1)) * 100));
+    return (
+      <span className="flex min-w-40 flex-1 flex-col gap-1">
+        <span>{t("下一手已暫停（剩 {n} 秒）", { n: left })}</span>
+        <span className="block h-1.5 overflow-hidden rounded-full bg-black/30" aria-hidden="true">
+          <span className="block h-full rounded-full bg-gradient-to-r from-gold to-amber" style={{ width: `${pct}%` }} />
+        </span>
+      </span>
+    );
+  }
   if (at === null) return <span>{t("下一手即將開始。")}</span>;
   const left = Math.max(0, Math.ceil((at - now) / 1000));
   return (
@@ -217,6 +234,29 @@ function NextHandBar() {
         <span className="block h-full rounded-full bg-gradient-to-r from-gold to-amber"
           style={{ width: go ? "0%" : "100%", transition: go ? `width ${total}ms linear` : "none" }} />
       </span>
+    </span>
+  );
+}
+
+function NextHandControls() {
+  const t = useT();
+  const room = useGame((s) => s.room);
+  const paused = useGame((s) => s.nextHandPaused);
+  const pause = useGame((s) => s.pauseNextHand);
+  const resume = useGame((s) => s.resumeNextHand);
+  const now = useGame((s) => s.startNextHandNow);
+  const seats = room?.seats ?? [];
+  const humans = seats.filter((s) => s && !s.is_bot).length;
+  const bots = seats.filter((s) => s && s.is_bot).length;
+  if (humans !== 1 || bots !== 3) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      {paused ? (
+        <GameButton variant="blue" size="sm" onClick={resume}>{t("繼續倒數")}</GameButton>
+      ) : (
+        <GameButton variant="blue" size="sm" onClick={pause}>{t("暫停倒數")}</GameButton>
+      )}
+      <GameButton variant="ghost" size="sm" onClick={now}>{t("立刻開始下一手")}</GameButton>
     </span>
   );
 }
@@ -370,8 +410,9 @@ export function ResultOverlay({ names }: { names: string[] }) {
             </div>
           </div>
         ) : (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm text-mist">
+          <div className="mt-6 flex flex-col gap-3 text-sm text-mist sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <NextHandBar />
+            <NextHandControls />
             {gameId && replayReady && (
               <a href={`/replay/${gameId}`} target="_blank" rel="noreferrer" className="text-cyan underline">
                 {t("看這手錄影")}
