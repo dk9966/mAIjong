@@ -240,6 +240,26 @@ export interface Annotation {
   user: string;
 }
 
+export interface RiverTile {
+  tile: number;
+  claimed: boolean;
+  tsumogiri: boolean;
+}
+
+export interface ReviewStepPosition {
+  hand: number[];
+  last_draw: number | null;
+  melds: { type: string; tiles: number[]; called: number | null; from_player: number | null }[];
+  flowers: number[];
+  rivers: RiverTile[][];
+  river_seat_winds: number[];
+  seat_wind: number;
+  round_wind: number;
+  last_discard: { seat: number; tile: number } | null;
+  highlight_chosen: number | null;
+  highlight_suggested: number | null;
+}
+
 export interface ReviewStep {
   frame_index: number;
   kind: "discard" | "call";
@@ -253,6 +273,7 @@ export interface ReviewStep {
   candidates: { tile: number; name: string; uke_count: number }[] | null;
   chosen_id: number;
   suggested_id: number;
+  position: ReviewStepPosition;
 }
 
 export interface HandReview {

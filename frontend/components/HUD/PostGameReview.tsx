@@ -6,6 +6,7 @@ import { describeAction } from "@/lib/actions";
 import { type HandReview, games } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { postGameReviewEnabled, setPostGameReviewEnabled, subscribePostGameReview } from "@/lib/reviewSettings";
+import { ReviewMiniBoard } from "@/components/HUD/ReviewMiniBoard";
 import { ChevronLeft, ChevronRight, ClipboardList } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -50,11 +51,14 @@ export function PostGameReview({
   seat,
   onJumpFrame,
   showToggle = false,
+  compact = false,
 }: {
   gameId: string;
   seat: number;
   onJumpFrame?: (frame: number) => void;
   showToggle?: boolean;
+  /** Tighter layout for the result overlay */
+  compact?: boolean;
 }) {
   const t = useT();
   const [enabled, setEnabled] = useState(true);
@@ -151,7 +155,7 @@ export function PostGameReview({
                 {t("決策 {i} / {n}", { i: step + 1, n: review.steps.length })}
                 {cur?.costly && <span className="ml-2 text-zhong">{t("重大失誤")}</span>}
               </p>
-              {cur && <StepDetail cur={cur} t={t} />}
+              {cur && <StepDetail cur={cur} t={t} youSeat={seat} compact={compact} />}
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <GameButton variant="ghost" size="sm" disabled={step <= 0}
                   onClick={() => setStep((s) => Math.max(0, s - 1))} aria-label={t("上一步")}>
@@ -179,9 +183,17 @@ export function PostGameReview({
   );
 }
 
-function StepDetail({ cur, t }: { cur: HandReview["steps"][number]; t: ReturnType<typeof useT> }) {
+function StepDetail({
+  cur, t, youSeat, compact,
+}: {
+  cur: HandReview["steps"][number];
+  t: ReturnType<typeof useT>;
+  youSeat: number;
+  compact: boolean;
+}) {
   return (
     <div className="mt-3 space-y-3">
+      {cur.position && <ReviewMiniBoard pos={cur.position} youSeat={youSeat} />}
       <p className={`font-bold ${verdictClass(cur.verdict, cur.costly)}`}>
         {cur.kind === "discard" ? t("打牌") : t("吃碰槓胡")}
         {cur.rank !== null && cur.rank > 1 && (
@@ -193,7 +205,7 @@ function StepDetail({ cur, t }: { cur: HandReview["steps"][number]; t: ReturnTyp
       <ActionCompare label={t("你的選擇")} action={cur.chosen} accent="border-zhong/60" />
       <ActionCompare label={t("高手建議")} action={cur.suggested} accent="border-jade/60" />
       <p className="leading-relaxed">{cur.reason}</p>
-      {cur.candidates && cur.candidates.length > 0 && (
+      {cur.candidates && cur.candidates.length > 0 && !compact && (
         <ol className="space-y-1 text-mist">
           {cur.candidates.slice(0, 4).map((c, i) => (
             <li key={c.tile} className="flex items-center gap-2">

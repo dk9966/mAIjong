@@ -407,7 +407,7 @@ export function ResultOverlay({ names }: { names: string[] }) {
         ) : (
           <>
             {stage >= 3 && replayReady && gameId && mySeat !== null && (
-              <PostGameReview gameId={gameId} seat={mySeat} showToggle />
+              <PostGameReview gameId={gameId} seat={mySeat} showToggle compact />
             )}
             <div className="mt-6 flex flex-col gap-3 text-sm text-mist sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <NextHandBar />
