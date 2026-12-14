@@ -21,60 +21,66 @@ class FakeSocket:
         self.out.append(data)
 
 
-@pytest.mark.asyncio
-async def test_pause_rejected_with_two_humans() -> None:
-    room = Room("r2", "EFGH34", "PRIVATE",
-                RoomConfig(next_hand_delay=10.0, bot_levels=[None, None, 2, 3]), None)
-    room.join("u1", "A", seat=0)
-    room.join("u2", "B", seat=1)
-    room.status = "ROUND_END"
-    room._next_hand_deadline = time.time() + 10.0
-    ws = FakeSocket()
-    room.seats[0].sockets.append(ws)  # type: ignore[union-attr]
+def test_pause_rejected_with_two_humans() -> None:
+    async def run() -> None:
+        room = Room("r2", "EFGH34", "PRIVATE",
+                    RoomConfig(next_hand_delay=10.0, bot_levels=[None, None, 2, 3]), None)
+        room.join("u1", "A", seat=0)
+        room.join("u2", "B", seat=1)
+        room.status = "ROUND_END"
+        room._next_hand_deadline = time.time() + 10.0
+        ws = FakeSocket()
+        room.seats[0].sockets.append(ws)  # type: ignore[union-attr]
 
-    await room.handle(0, {"type": "PAUSE_NEXT_HAND", "payload": {}})
-    err = next(m for m in ws.out if m["type"] == "ERROR")
-    assert err["payload"]["code"] == "FORBIDDEN"
+        await room.handle(0, {"type": "PAUSE_NEXT_HAND", "payload": {}})
+        err = next(m for m in ws.out if m["type"] == "ERROR")
+        assert err["payload"]["code"] == "FORBIDDEN"
 
-
-@pytest.mark.asyncio
-async def test_solo_human_pauses_until_resume() -> None:
-    cfg = RoomConfig(next_hand_delay=4.0, bot_delay=0.0, bot_levels=[None, 1, 2, 3])
-    room = Room("r3", "HIJK56", "PRIVATE", cfg, None)
-    room.join("u1", "Solo", seat=0)
-    room.match = new_match(0, 1, ScoringRules(100, 50, None))
-    room.status = "ROUND_END"
-    room._next_hand_deadline = time.time() + 4.0
-    room._spawn(room._next_hand_later(room.version))
-
-    await room.handle(0, {"type": "PAUSE_NEXT_HAND", "payload": {}})
-    assert room._next_hand_paused
-    assert room._next_hand_remaining is not None
-    await asyncio.sleep(2.5)
-    assert room.status == "ROUND_END"
-
-    await room.handle(0, {"type": "RESUME_NEXT_HAND", "payload": {}})
-    assert not room._next_hand_paused
-    assert room._next_hand_deadline is not None
-    deadline = room._next_hand_deadline
-
-    await asyncio.sleep(max(0.0, deadline - time.time()) + 0.5)
-    assert room.status == "IN_GAME"
+    asyncio.run(run())
 
 
-@pytest.mark.asyncio
-async def test_start_next_hand_now() -> None:
-    cfg = RoomConfig(next_hand_delay=30.0, bot_delay=0.0, bot_levels=[None, 1, 2, 3])
-    room = Room("r4", "LMNO78", "PRIVATE", cfg, None)
-    room.join("u1", "Solo", seat=0)
-    room.match = new_match(0, 1, ScoringRules(100, 50, None))
-    room.status = "ROUND_END"
-    room._next_hand_deadline = time.time() + 30.0
-    room._spawn(room._next_hand_later(room.version))
+def test_solo_human_pauses_until_resume() -> None:
+    async def run() -> None:
+        cfg = RoomConfig(next_hand_delay=4.0, bot_delay=0.0, bot_levels=[None, 1, 2, 3])
+        room = Room("r3", "HIJK56", "PRIVATE", cfg, None)
+        room.join("u1", "Solo", seat=0)
+        room.match = new_match(0, 1, ScoringRules(100, 50, None))
+        room.status = "ROUND_END"
+        room._next_hand_deadline = time.time() + 4.0
+        room._spawn(room._next_hand_later(room.version))
 
-    await room.handle(0, {"type": "START_NEXT_HAND_NOW", "payload": {}})
-    await asyncio.sleep(0.5)
-    assert room.status == "IN_GAME"
+        await room.handle(0, {"type": "PAUSE_NEXT_HAND", "payload": {}})
+        assert room._next_hand_paused
+        assert room._next_hand_remaining is not None
+        await asyncio.sleep(2.5)
+        assert room.status == "ROUND_END"
+
+        await room.handle(0, {"type": "RESUME_NEXT_HAND", "payload": {}})
+        assert not room._next_hand_paused
+        assert room._next_hand_deadline is not None
+        deadline = room._next_hand_deadline
+
+        await asyncio.sleep(max(0.0, deadline - time.time()) + 0.5)
+        assert room.status == "IN_GAME"
+
+    asyncio.run(run())
+
+
+def test_start_next_hand_now() -> None:
+    async def run() -> None:
+        cfg = RoomConfig(next_hand_delay=30.0, bot_delay=0.0, bot_levels=[None, 1, 2, 3])
+        room = Room("r4", "LMNO78", "PRIVATE", cfg, None)
+        room.join("u1", "Solo", seat=0)
+        room.match = new_match(0, 1, ScoringRules(100, 50, None))
+        room.status = "ROUND_END"
+        room._next_hand_deadline = time.time() + 30.0
+        room._spawn(room._next_hand_later(room.version))
+
+        await room.handle(0, {"type": "START_NEXT_HAND_NOW", "payload": {}})
+        await asyncio.sleep(0.5)
+        assert room.status == "IN_GAME"
+
+    asyncio.run(run())
 
 
 def test_next_hand_pause_over_websocket(client) -> None:
