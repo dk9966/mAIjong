@@ -27,6 +27,7 @@ from backend.config import get_settings
 from backend.hints.llm_provider import describe_discard, get_provider
 from backend.metrics import METRICS
 from backend.security_middleware import clean_text
+from backend.ws.pacing import bot_delay_from_payload, clamp_bot_delay
 from backend.ws.store import NullStore, RoomStore
 from backend.ws.view import (
     discard_waits,
@@ -195,6 +196,7 @@ class Room:
                 "time_limit": cfg.time_limit, "rounds": cfg.rounds,
                 "base_points": cfg.base_points, "tai_points": cfg.tai_points,
                 "tai_cap": cfg.tai_cap, "bot_levels": cfg.bot_levels,
+                "bot_delay": cfg.bot_delay,
             },
             "match": None if self.match is None else {
                 "dealer": self.match.dealer, "dealer_streak": self.match.dealer_streak,
@@ -338,12 +340,27 @@ class Room:
                 await self._sync_one(seat, None)
             elif kind == "HINT_REQUEST":
                 await self._hint(seat)
+            elif kind == "SET_BOT_SPEED":
+                await self._set_bot_speed(seat, payload)
             else:
                 await self._error(seat, "UNKNOWN_MESSAGE", f"unknown type {kind!r}")
 
     @property
     def ranked(self) -> bool:
         return self.kind in ("QUICK", "ARENA")
+
+    async def _set_bot_speed(self, seat: int, payload: dict[str, Any]) -> None:
+        if self.status not in ("WAITING", "IN_GAME", "ROUND_END"):
+            await self._error(seat, "INVALID_STATE", "無法在這個階段調整機器人速度")
+            return
+        try:
+            delay = bot_delay_from_payload(payload)
+        except (TypeError, ValueError) as e:
+            await self._error(seat, "INVALID_BOT_SPEED", str(e))
+            return
+        self.config.bot_delay = delay
+        self._persist()
+        await self._broadcast("BOT_SPEED", {"bot_delay": delay})
 
     async def _hint(self, seat: int) -> None:
         st = self.seats[seat]
@@ -493,7 +510,9 @@ class Room:
             legal = get_legal_actions(g, seat)
             forced = g.declared_ting[seat] and len(legal) == 1
             if st.bot_controlled or forced:
-                delay = 0.0 if forced and not st.bot_controlled else self.config.bot_delay
+                delay = 0.0 if forced and not st.bot_controlled else clamp_bot_delay(
+                    self.config.bot_delay
+                )
                 self._spawn(self._auto_move(seat, version, delay, timeout=False))
             else:
                 human_waiting = True

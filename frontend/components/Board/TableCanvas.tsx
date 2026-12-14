@@ -8,6 +8,7 @@ import { type TableLayout, relSeat, tableLayout } from "@/lib/tableLayout";
 import { TILE_H, TILE_W, ensureTileFont, tileBack, tileCanvas } from "@/lib/tilePainter";
 import { useLocale } from "@/lib/i18n";
 import { useAccount } from "@/store/accountStore";
+import { useBotSpeed } from "@/lib/botSpeed";
 import { useGame } from "@/store/gameStore";
 
 const COLORS = {
@@ -177,6 +178,7 @@ interface Scene {
   selected: number | null;
   discardable: Set<number>;
   onTile: (tile: number) => void;
+  animMs: (baseMs: number) => number;
 }
 
 function render(app: Application, tex: Textures, sc: Scene) {
@@ -202,7 +204,7 @@ function render(app: Application, tex: Textures, sc: Scene) {
     area.y = g.cy;
     area.rotation = (-rel * Math.PI) / 2;
     stage.addChild(area);
-    drawRiver(app, mem, area, tex, p, g, !!last && last[0] === p.seat, sc.selected);
+    drawRiver(app, mem, area, tex, p, g, !!last && last[0] === p.seat, sc.selected, sc.animMs);
     if (rel !== 0) drawOpponent(area, tex, p, g, sc.selected);
   }
   mem.rivers = sc.view.players.map((p) => p.discards.length);
@@ -210,7 +212,7 @@ function render(app: Application, tex: Textures, sc: Scene) {
 }
 
 function drawRiver(app: Application, mem: Memory, area: Container, tex: Textures, p: PlayerView,
-  g: TableLayout, lastIsMine: boolean, highlight: number | null) {
+  g: TableLayout, lastIsMine: boolean, highlight: number | null, animMs: (base: number) => number) {
   const perRow = 6;
   const w = g.sd;
   const h = g.sdH;
@@ -233,7 +235,9 @@ function drawRiver(app: Application, mem: Memory, area: Container, tex: Textures
       outline(area, s, COLORS.cyan);
     }
     // fly in from the player's hand
-    if (newest && isNew) tweenIn(app, mem, s, { dx: -s.x, dy: g.L * 0.42 - s.y, scale: 1.6 }, 230);
+    if (newest && isNew) {
+      tweenIn(app, mem, s, { dx: -s.x, dy: g.L * 0.42 - s.y, scale: 1.6 }, animMs(230));
+    }
   });
 }
 
@@ -319,7 +323,7 @@ function drawMyHand(app: Application, mem: Memory, stage: Container, tex: Textur
         sc.onTile(t);
       });
     }
-    if (i === "drawn" && justDrew) tweenIn(app, mem, s, { dx: w * 1.2, dy: -h * 0.3 }, 200);
+    if (i === "drawn" && justDrew) tweenIn(app, mem, s, { dx: w * 1.2, dy: -h * 0.3 }, sc.animMs(200));
     x += w;
   };
   let offset = 0;
@@ -362,6 +366,7 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
   const legal = useGame((s) => s.legal);
   const locale = useLocale((s) => s.locale);
   const back = useAccount((s) => s.profile?.equipped.tile_back);
+  const speedPreset = useBotSpeed((s) => s.preset);
 
   useEffect(() => {
     let disposed = false;
@@ -405,7 +410,10 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
     const st = useGame.getState();
     const f = fixedRef.current;
     if (app && tex && f) {
-      render(app, tex, { view: f.view, selected: null, discardable: new Set(), onTile: () => undefined });
+      render(app, tex, {
+        view: f.view, selected: null, discardable: new Set(), onTile: () => undefined,
+        animMs: useBotSpeed.getState().animMs,
+      });
       return;
     }
     if (!app || !tex || !st.view) return;
@@ -417,6 +425,7 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
       view: st.view,
       selected: st.selected,
       discardable,
+      animMs: useBotSpeed.getState().animMs,
       onTile: (tile) => {
         const cur = useGame.getState();
         if (cur.selected === tile) {
@@ -434,7 +443,7 @@ export function TableCanvas({ fixed }: { fixed?: StaticTable } = {}) {
 
   useEffect(() => {
     redraw();
-  }, [view, selected, legal, fixed, locale, back]);
+  }, [view, selected, legal, fixed, locale, back, speedPreset]);
 
   return <div ref={host} className="absolute inset-0" aria-label="牌桌" role="img" />;
 }

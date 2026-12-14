@@ -96,6 +96,7 @@ export interface RoomInfo {
     tai_points: number;
     tai_cap: number | null;
     bot_levels: (number | null)[];
+    bot_delay?: number;
   };
   match: {
     dealer: number;
