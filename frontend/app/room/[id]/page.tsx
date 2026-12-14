@@ -9,10 +9,14 @@ import { AwayNotice } from "@/components/HUD/AwayNotice";
 import { CoachNote } from "@/components/HUD/CoachNote";
 import { ScenarioBanner, ScenarioFeedback } from "@/components/HUD/ScenarioPanel";
 import { HintPanel } from "@/components/HUD/HintPanel";
+import { ReviewToggle } from "@/components/HUD/PostGameReview";
+import { ResultDock } from "@/components/HUD/ResultDock";
 import { ResultOverlay } from "@/components/HUD/ResultOverlay";
 import { SidePanel } from "@/components/HUD/SidePanel";
 import { HandList, TableAnnouncer, useTableKeys } from "@/components/HUD/TableAccess";
 import { TableFelt, TableHud, useTableLayout } from "@/components/Board/TableOverlay";
+import { BotSpeedControl } from "@/components/Game/BotSpeedControl";
+import { GameSettings } from "@/components/Game/GameSettings";
 import { SoundToggle } from "@/components/Game/SoundToggle";
 import { GameButton } from "@/components/Game/GameButton";
 import { WaitingRoom } from "@/components/HUD/WaitingRoom";
@@ -142,7 +146,13 @@ export default function RoomPage() {
           </span>
         )}
         {STATUS_TEXT[status] && <span className="text-zhong">{t(STATUS_TEXT[status])}</span>}
-        <div className="ml-auto flex items-center gap-3"><SoundToggle /><LocaleToggle /></div>
+        <div className="ml-auto flex items-center gap-2 sm:gap-3">
+          <BotSpeedControl />
+          <ReviewToggle />
+          <GameSettings />
+          <SoundToggle />
+          <LocaleToggle />
+        </div>
       </header>
       <div className="flex min-h-0 flex-1">
         <section ref={tableRef} className="relative min-w-0 flex-1 overflow-hidden">
@@ -153,10 +163,13 @@ export default function RoomPage() {
           )}
           <HandList />
           <TableAnnouncer />
-          <div className="absolute right-4 left-4 z-10 flex items-end justify-between gap-3"
+          <div className="absolute right-4 left-4 z-10 flex flex-col items-center gap-2"
             style={{ bottom: (layout?.handBlock ?? 98) + 22 }}>
-            <ReadyWaits />
-            <div className="table-actions ml-auto"><ActionBar /></div>
+            <ResultDock />
+            <div className="flex w-full items-end justify-between gap-3">
+              <ReadyWaits />
+              <div className="table-actions ml-auto"><ActionBar /></div>
+            </div>
           </div>
           {error && (
             <p role="alert" className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-zhong/90 px-3 py-1.5 text-sm">

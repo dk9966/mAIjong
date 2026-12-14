@@ -3,6 +3,7 @@ import type { Action, GameView, RoomInfo, ScenarioResult, ServerMessage, WinPayl
 import { localName, translate } from "@/lib/i18n";
 import { sfx } from "@/lib/sfx";
 import { type ProgressEvent, useAccount } from "@/store/accountStore";
+import { syncBotSpeedToServer, useBotSpeed } from "@/lib/botSpeed";
 import { tileName } from "@/lib/tiles";
 
 export interface ChatLine {
@@ -75,6 +76,12 @@ interface GameState {
   drawInfo: { tenpai: boolean[]; declared: boolean[] } | null;
   /** epoch ms when the next hand starts (NEXT_HAND_IN), for the result countdown */
   nextHandAt: number | null;
+  /** server paused the between-hand countdown (solo vs bots only) */
+  nextHandPaused: boolean;
+  /** frozen seconds left while paused */
+  nextHandRemaining: number | null;
+  /** full countdown length for the current between-hand wait (bar denominator) */
+  nextHandSpanSec: number | null;
   gameEnd: GameEnd | null;
   hint: Hint | null;
   coach: CoachNoteData | null;
@@ -84,6 +91,8 @@ interface GameState {
   away: Record<number, number>;
   /** the last hand the server has finished saving, so its replay link opens */
   savedGameId: string | null;
+  /** false after “看牌桌”; hand result data stays until the next deal */
+  resultOverlayOpen: boolean;
   error: string | null;
   sender: ((msg: object) => void) | null;
   setStatus: (s: Status) => void;
@@ -95,6 +104,10 @@ interface GameState {
   requestHint: () => void;
   closeHint: () => void;
   dismissResult: () => void;
+  showResultOverlay: () => void;
+  pauseNextHand: () => void;
+  resumeNextHand: () => void;
+  startNextHandNow: () => void;
   reset: () => void;
 }
 
@@ -132,7 +145,7 @@ function effectFor(ev: Record<string, unknown>, get: () => GameState,
   if (seat === null || seat === undefined || !STAMPED.has(kind)) return;
   const id = ++effectSeq;
   set({ effects: [...get().effects.slice(-4), { id, kind, seat, tile: (ev.tile as number | null) ?? null }] });
-  setTimeout(() => set({ effects: get().effects.filter((e) => e.id !== id) }), 1400);
+  setTimeout(() => set({ effects: get().effects.filter((e) => e.id !== id) }), useBotSpeed.getState().stampMs());
 }
 
 const initial = {
@@ -151,12 +164,16 @@ const initial = {
   drawn: false,
   drawInfo: null,
   nextHandAt: null,
+  nextHandPaused: false,
+  nextHandRemaining: null,
+  nextHandSpanSec: null,
   gameEnd: null,
   hint: null,
   coach: null,
   away: {},
   scenarioResult: null,
   savedGameId: null,
+  resultOverlayOpen: true,
   error: null,
   sender: null,
 };
@@ -167,7 +184,25 @@ export const useGame = create<GameState>((set, get) => ({
   setSender: (sender) => set({ sender }),
   reset: () => set({ ...initial }),
   select: (selected) => set({ selected }),
-  dismissResult: () => set({ win: null, drawn: false, drawInfo: null }),
+  dismissResult: () => set({ resultOverlayOpen: false }),
+  showResultOverlay: () => set({ resultOverlayOpen: true }),
+  pauseNextHand: () => {
+    const st = get();
+    if (st.nextHandAt !== null && !st.nextHandPaused) {
+      const sec = Math.max(0, (st.nextHandAt - Date.now()) / 1000);
+      set({ nextHandPaused: true, nextHandRemaining: sec, nextHandAt: null });
+    }
+    st.sender?.({ type: "PAUSE_NEXT_HAND" });
+  },
+  resumeNextHand: () => {
+    const st = get();
+    if (st.nextHandPaused && st.nextHandRemaining !== null) {
+      const sec = st.nextHandRemaining;
+      set({ nextHandPaused: false, nextHandRemaining: null, nextHandAt: Date.now() + sec * 1000 });
+    }
+    st.sender?.({ type: "RESUME_NEXT_HAND" });
+  },
+  startNextHandNow: () => get().sender?.({ type: "START_NEXT_HAND_NOW" }),
   act: (a) => {
     get().sender?.({ type: "ACTION", payload: a });
     set({ legal: [], deadline: null, waits: {}, selected: null, hint: null });
@@ -185,9 +220,23 @@ export const useGame = create<GameState>((set, get) => ({
     const p = msg.payload ?? {};
     const names = (get().room?.seats ?? []).map((s, i) => (s ? localName(s.name) : SEATS[i]));
     switch (msg.type) {
-      case "JOINED":
-        set({ seat: p.seat as number, room: p.room as RoomInfo, error: null });
+      case "JOINED": {
+        const room = p.room as RoomInfo;
+        set({ seat: p.seat as number, room, error: null });
+        useBotSpeed.getState().hydrate();
+        syncBotSpeedToServer(get().sender);
         break;
+      }
+      case "BOT_SPEED": {
+        const delay = Number(p.bot_delay);
+        if (!Number.isFinite(delay)) break;
+        useBotSpeed.getState().applyServerDelay(delay);
+        const room = get().room;
+        if (room) {
+          set({ room: { ...room, config: { ...room.config, bot_delay: delay } } });
+        }
+        break;
+      }
       case "SCENARIO_RESULT":
         set({ scenarioResult: p as unknown as ScenarioResult });
         break;
@@ -202,7 +251,9 @@ export const useGame = create<GameState>((set, get) => ({
         const room = get().room;
         useAccount.getState().resetHandRewards();
         set({
-          win: null, drawn: false, drawInfo: null, nextHandAt: null, log: [], gameEnd: null,
+          win: null, drawn: false, drawInfo: null, nextHandAt: null, nextHandPaused: false,
+          nextHandRemaining: null, nextHandSpanSec: null, resultOverlayOpen: true,
+          log: [], gameEnd: null,
           room: room ? { ...room, status: "IN_GAME" } : room,
         });
         break;
@@ -233,18 +284,33 @@ export const useGame = create<GameState>((set, get) => ({
         break;
       }
       case "WIN_DECLARED":
-        set({ win: p as unknown as WinPayload, legal: [], deadline: null, waits: {} });
+        set({ win: p as unknown as WinPayload, legal: [], deadline: null, waits: {},
+          resultOverlayOpen: true });
         break;
       case "ROUND_DRAW":
-        set({ drawn: true, legal: [], deadline: null,
+        set({ drawn: true, legal: [], deadline: null, resultOverlayOpen: true,
           drawInfo: Array.isArray(p.tenpai)
             ? { tenpai: p.tenpai as boolean[], declared: (p.declared as boolean[] | undefined) ?? [] } : null });
         break;
-      case "NEXT_HAND_IN":
-        set({ nextHandAt: Date.now() + Number(p.seconds ?? 0) * 1000 });
+      case "NEXT_HAND_IN": {
+        const paused = Boolean(p.paused);
+        const seconds = Number(p.seconds ?? 0);
+        const prev = get();
+        const span = paused
+          ? prev.nextHandSpanSec
+          : (prev.nextHandSpanSec !== null && seconds <= prev.nextHandSpanSec
+            ? prev.nextHandSpanSec
+            : seconds);
+        set({
+          nextHandPaused: paused,
+          nextHandAt: paused ? null : Date.now() + seconds * 1000,
+          nextHandRemaining: paused ? seconds : null,
+          nextHandSpanSec: paused ? span : (span || seconds),
+        });
         break;
+      }
       case "GAME_END":
-        set({ gameEnd: p as unknown as GameEnd });
+        set({ gameEnd: p as unknown as GameEnd, resultOverlayOpen: true });
         break;
       case "CHAT":
         set({ chat: [...get().chat.slice(-100), { seat: p.seat as number, message: p.message as string, at: Date.now() }] });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PlayerBar } from "@/components/Account/PlayerBar";
 import { CoinIcon } from "@/components/Game/CoinCounter";
 import { GameButton } from "@/components/Game/GameButton";
@@ -11,6 +11,13 @@ import { ProgressBar } from "@/components/Game/ProgressBar";
 import { TileImage } from "@/components/Hand/TileImage";
 import { ApiError, profileApi, rooms, saveTicket } from "@/lib/api";
 import { translate, useT } from "@/lib/i18n";
+import { useBotSpeed } from "@/lib/botSpeed";
+import {
+  clearCreateRoomSettings,
+  DEFAULT_CREATE_ROOM_SETTINGS,
+  loadCreateRoomSettings,
+  saveCreateRoomSettings,
+} from "@/lib/createRoomSettings";
 import { sfx } from "@/lib/sfx";
 import { useAccount } from "@/store/accountStore";
 import { GameIcon } from "@/components/Game/GameIcon";
@@ -34,9 +41,26 @@ export default function Lobby() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState("");
-  const [timeLimit, setTimeLimit] = useState<number | null>(30);
-  const [rounds, setRounds] = useState(1);
-  const [seats, setSeats] = useState<(number | null)[]>([null, 3, 3, 3]);
+  const [timeLimit, setTimeLimit] = useState<number | null>(DEFAULT_CREATE_ROOM_SETTINGS.time_limit);
+  const [rounds, setRounds] = useState(DEFAULT_CREATE_ROOM_SETTINGS.rounds);
+  const [seats, setSeats] = useState<(number | null)[]>(() => [...DEFAULT_CREATE_ROOM_SETTINGS.bot_levels]);
+
+  useEffect(() => {
+    const saved = loadCreateRoomSettings();
+    setTimeLimit(saved.time_limit);
+    setRounds(saved.rounds);
+    setSeats([...saved.bot_levels]);
+    if (saved.bot_speed) useBotSpeed.getState().setPreset(saved.bot_speed);
+  }, []);
+
+  function resetCreateForm() {
+    clearCreateRoomSettings();
+    const d = DEFAULT_CREATE_ROOM_SETTINGS;
+    setTimeLimit(d.time_limit);
+    setRounds(d.rounds);
+    setSeats([...d.bot_levels]);
+    useBotSpeed.getState().setPreset("normal");
+  }
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
@@ -59,6 +83,12 @@ export default function Lobby() {
 
   const create = () =>
     run("create", async () => {
+      saveCreateRoomSettings({
+        time_limit: timeLimit,
+        rounds,
+        bot_levels: seats,
+        bot_speed: useBotSpeed.getState().preset,
+      });
       const r = await rooms.create("PRIVATE", { time_limit: timeLimit, rounds, bot_levels: seats });
       const j = await rooms.join(r.room_id, undefined, 0);
       saveTicket(r.room_id, j);
@@ -183,6 +213,12 @@ export default function Lobby() {
               </select>
             </label>
           </div>
+          <p className="mt-2 text-right">
+            <button type="button" onClick={resetCreateForm}
+              className="text-xs text-white/65 underline underline-offset-2 hover:text-white">
+              {t("恢復預設值")}
+            </button>
+          </p>
           <div className="mt-auto pt-6">
             <GameButton variant="blue" size="lg" className="w-full" onClick={create} disabled={busy !== null}>
               {busy === "create" ? t("開桌中…") : t("開桌")}

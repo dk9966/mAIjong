@@ -17,6 +17,7 @@ from backend.deps import SessionDep, UserDep
 from backend.models import Game, ReplayAnnotation, User
 from backend.persistence import read_replay
 from backend.replay import ReplayError, build_frames
+from backend.review import analyze_review
 from backend.security_middleware import clean_text
 from backend.storage import get_storage
 
@@ -61,6 +62,17 @@ def download_replay(game_id: str, db: SessionDep) -> Response:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "replay file missing") from e
     return Response(data, media_type="application/gzip", headers={
         "Content-Disposition": f'attachment; filename="{game_id}.jsonl.gz"'})
+
+
+@router.get("/games/{game_id}/review")
+def hand_review(game_id: str, db: SessionDep, seat: int = 0) -> dict[str, Any]:
+    _game(db, game_id)
+    if not 0 <= seat < 4:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "seat must be 0..3")
+    try:
+        return analyze_review(read_replay(game_id), seat)
+    except (FileNotFoundError, ReplayError) as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"review unavailable: {e}") from e
 
 
 @router.get("/games/{game_id}/frames")
